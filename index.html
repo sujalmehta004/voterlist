@@ -85,6 +85,7 @@
         <button class="tab active" data-tab="entry" type="button">Entry</button>
         <button class="tab" data-tab="old-entry" type="button">Old entry</button>
         <button class="tab" data-tab="records" type="button">Records &amp; Status <span id="pendingCount" class="count">0</span></button>
+        <button class="tab" data-tab="prevoterlist" type="button">PreVoterlist <span id="preVoterlistCount" class="count">0</span></button>
         <button id="settingsButton" class="tab settings-tab" type="button" aria-label="Settings">Settings</button>
       </nav>
     </div>
@@ -280,6 +281,57 @@
           </div>
         </div>
       </section>
+
+      <section id="tab-prevoterlist" class="tab-panel hidden">
+        <div class="panel table-panel">
+          <div class="pre-voterlist-toolbar">
+            <div id="preVoterlistStatusFilters" class="pre-voterlist-status-filters" role="group" aria-label="Filter pre-voterlist records by NIN status"></div>
+            <div class="pre-voterlist-filters">
+              <div class="field">
+                <label for="preVoterlistSearch">Search Pre Voterlist</label>
+                <input id="preVoterlistSearch" type="search" placeholder="Name, NID / NIN, Reference No., Mobile, DOB (BS/AD), Citizenship..." />
+              </div>
+              <div class="field">
+                <label for="preVoterlistDateFilter">Nepali Date (BS)</label>
+                <div class="pre-voterlist-date-input">
+                  <input id="preVoterlistDateFilter" type="text" inputmode="numeric" maxlength="10" placeholder="सबै / Today / YYYY-MM-DD" autocomplete="off" />
+                  <button id="openPreVoterlistDatePicker" type="button" aria-label="Choose pre-voterlist date in Nepali calendar">▦</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="preVoterlistSort">Sort</label>
+                <select id="preVoterlistSort">
+                  <option value="PENDING_NEWEST">Pending First · Newest</option>
+                  <option value="NEWEST">Newest</option>
+                  <option value="OLDEST">Oldest</option>
+                  <option value="NIN_UPDATED">NIN Updated First</option>
+                </select>
+              </div>
+              <button id="syncPreVoterlistButton" class="button subtle pre-voterlist-sync" type="button">
+                <span aria-hidden="true">↻</span> Sync
+              </button>
+            </div>
+          </div>
+          <div class="pre-voterlist-table-heading">
+            <h2>Pre Voterlist Records <span id="preVoterlistFilteredCount" class="count">0</span></h2>
+            <span class="muted small-text">Click a row for details, or choose NIN Number Entry to update the voter record</span>
+          </div>
+          <div class="table-scroll">
+            <table class="pre-voterlist-table">
+              <thead><tr>
+                <th>Reference No.</th>
+                <th>Applicant</th>
+                <th>NID / NIN</th>
+                <th>DOB &amp; Mobile</th>
+                <th>Registered Date</th>
+                <th>Updated Date</th>
+                <th>Actions</th>
+              </tr></thead>
+              <tbody id="preVoterlistBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -451,6 +503,23 @@
       <button id="visitRecordQrButton" class="button subtle" type="button">Visit QR link</button>
       <button id="recordUpdatesButton" class="button subtle" type="button">Updates History</button>
       <button id="editRecordButton" class="button primary" type="button">Modify record</button>
+    </div>
+  </dialog>
+
+  <dialog id="preVoterlistDetailsDialog" class="record-details-dialog pre-voterlist-details-dialog">
+    <form method="dialog" class="dialog-close-form">
+      <button class="dialog-close" type="submit" aria-label="Close">×</button>
+    </form>
+    <p class="eyebrow">PRE VOTERLIST RECORD</p>
+    <h2 id="preVoterlistDetailsTitle">Applicant details</h2>
+    <div id="preVoterlistDetailsContent"></div>
+    <section class="record-history-section">
+      <h3>Updates History</h3>
+      <div id="preVoterlistHistoryContent" class="updates-history-list"></div>
+    </section>
+    <div class="dialog-actions">
+      <button id="preVoterlistEntryButton" class="button primary" type="button">NIN Number Entry</button>
+      <button id="closePreVoterlistDetailsButton" class="button subtle" type="button">Close</button>
     </div>
   </dialog>
 

@@ -1,0 +1,61 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  createNinHistoryEntry,
+  createStatusHistoryEntry,
+  toPreVoterlistRecord,
+} = require('../lib/prevoterlist');
+
+test('pre-voterlist projection preserves source field names and excludes extended form data', () => {
+  const record = toPreVoterlistRecord({
+    _id: '16c99ae8d7d15ac6',
+    requestNumber: 'reference',
+    applicantNameEn: 'Applicant',
+    applicantNameNp: 'आवेदक',
+    ninNumber: '123-456-789-0',
+    status: 'nin_updated',
+    updatedDevice: 'Voterlist System device',
+    updates: [{ at: '2026-12-05T00:00:00.000Z', action: 'Entered NID / NIN', changedFields: ['NID / NIN'] }],
+    formData: { privateAdditionalField: 'not exposed' },
+    token: 'not exposed',
+  });
+
+  assert.equal(record.ninNumber, '123-456-789-0');
+  assert.equal(record.status, 'nin_updated');
+  assert.equal(record.updatedDevice, 'Voterlist System device');
+  assert.deepEqual(Object.keys(record), [
+    '_id',
+    'requestNumber',
+    'applicantNameEn',
+    'applicantNameNp',
+    'citizenshipNo',
+    'ninNumber',
+    'status',
+    'dob',
+    'dobLoc',
+    'mobilePhone',
+    'createdAt',
+    'updatedAt',
+    'updatedDevice',
+    'updates',
+  ]);
+  assert.equal(Object.hasOwn(record, 'formData'), false);
+  assert.equal(Object.hasOwn(record, 'token'), false);
+});
+
+test('pre-voterlist NIN history uses the existing collection event shape', () => {
+  const entry = createNinHistoryEntry('', '123-456-789-0', '2026-12-05T00:00:00.000Z');
+  assert.deepEqual(entry, {
+    at: '2026-12-05T00:00:00.000Z',
+    action: 'Entered NID / NIN',
+    changedFields: ['NID / NIN: — → 123-456-789-0'],
+  });
+});
+
+test('pre-voterlist status-only history uses readable status labels', () => {
+  assert.deepEqual(createStatusHistoryEntry('pending_nin', 'nin_updated', '2026-12-05T00:00:00.000Z'), {
+    at: '2026-12-05T00:00:00.000Z',
+    action: 'Updated Pre-Voterlist Status',
+    changedFields: ['Status: Pending NIN → NIN Updated'],
+  });
+});

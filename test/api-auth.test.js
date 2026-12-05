@@ -18,6 +18,7 @@ const publicRecordApi = require('../api/public-record');
 const verificationManifestApi = require('../api/verification-manifest');
 const importRecordsApi = require('../api/import-records');
 const voterSearchApi = require('../api/voter-search');
+const preVoterlistApi = require('../api/pre-voterlist');
 
 function mockResponse() {
   return {
@@ -107,6 +108,7 @@ test('active sessions renew and password version changes revoke existing tokens'
 test('management APIs reject requests without an admin session', async () => {
   const request = { method: 'POST', url: '/api/check-status', headers: {}, body: {} };
   assert.equal((await invoke(recordsApi, { ...request, method: 'GET', url: '/api/records' })).statusCode, 401);
+  assert.equal((await invoke(preVoterlistApi, { ...request, method: 'GET', url: '/api/pre-voterlist' })).statusCode, 401);
   assert.equal((await invoke(importRecordsApi, { ...request, method: 'POST', url: '/api/import-records' })).statusCode, 401);
   assert.equal((await invoke(checkStatusApi, request)).statusCode, 401);
   assert.equal((await invoke(voterSearchApi, request)).statusCode, 401);
@@ -127,6 +129,205 @@ test('management APIs reject requests without an admin session', async () => {
     url: '/api/records',
     body: { recordId: '507f1f77bcf86cd799439011', password: 'admin-password' },
   })).statusCode, 401);
+});
+
+test('pre-voterlist edit creates the normal record and appends the legacy NIN history entry atomically', async () => {
+  process.env.VOTERLIST_SESSION_SECRET = 'test-secret-value-that-is-at-least-thirty-two-characters';
+  const cookieResponse = mockResponse();
+  setSessionCookie(cookieResponse, createSession());
+  const originalConfigFindOne = Config.findOne;
+  const originalStartSession = mongoose.startSession;
+  const originalVoterFindOne = VoterlistData.findOne;
+  const originalVoterCreate = VoterlistData.create;
+  const databaseCache = global.voterlistMongoose;
+  const previousConnection = databaseCache.connection;
+  const previousPromise = databaseCache.promise;
+  const sourceRecord = {
+    _id: '16c99ae8d7d15ac6',
+    ninNumber: '',
+    status: 'pending_nin',
+    updates: [{ at: '2026-12-01T10:00:00.000Z', action: 'Registered Pre-Voterlist', changedFields: ['Initial record saved'] }],
+    formData: { privateField: 'must not be returned' },
+  };
+  const savedRecords = [];
+  const collection = {
+    async findOne(filter) {
+      if (filter._id === sourceRecord._id) return structuredClone(sourceRecord);
+      if (filter.ninNumber) return null;
+      return null;
+    },
+    async updateOne(_filter, update) {
+      Object.assign(sourceRecord, update.$set);
+      if (update.$push?.updates) sourceRecord.updates.push(update.$push.updates);
+      return { matchedCount: 1 };
+    },
+  };
+
+  Config.findOne = () => ({
+    select() { return this; },
+    async lean() { return { sessionVersion: 0 }; },
+  });
+  databaseCache.connection = { connection: { db: { collection: () => collection } } };
+  databaseCache.promise = null;
+  mongoose.startSession = async () => ({
+    async withTransaction(callback) { return callback(); },
+    async endSession() {},
+  });
+  VoterlistData.findOne = () => ({
+    session: async () => null,
+  });
+  VoterlistData.create = async (records) => {
+    savedRecords.push(...records);
+    return records.map((record) => new VoterlistData(record));
+  };
+
+  try {
+    const response = await invoke(preVoterlistApi, {
+      method: 'PUT',
+      url: '/api/pre-voterlist',
+      headers: { cookie: cookieResponse.headers['Set-Cookie'].split(';')[0] },
+      body: {
+        id: sourceRecord._id,
+        nin: '1234567890',
+        fullName: 'EXAMPLE APPLICANT',
+        dobAd: '1990-01-02',
+        dobBs: '2046-09-18',
+        mobile: '9800000000',
+        status: 'NOT ONLINE',
+        notes: '',
+      },
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(savedRecords.length, 1);
+    assert.equal(response.body.record.nin, '123-456-789-0');
+    assert.equal(response.body.recordCreated, true);
+    assert.equal(sourceRecord.ninNumber, '123-456-789-0');
+    assert.equal(sourceRecord.status, 'nin_updated');
+    assert.ok(Number.isFinite(Date.parse(sourceRecord.updatedAt)));
+    assert.equal(sourceRecord.updatedDevice, 'Voterlist System device');
+    assert.equal(sourceRecord.updates.length, 2);
+    assert.equal(sourceRecord.updates[1].action, 'Entered NID / NIN');
+    assert.match(sourceRecord.updates[1].changedFields[0], /^NID \/ NIN: — → 123-456-789-0$/);
+    assert.equal(Object.hasOwn(response.body.preVoterlistRecord, 'formData'), false);
+  } finally {
+    Config.findOne = originalConfigFindOne;
+    mongoose.startSession = originalStartSession;
+    VoterlistData.findOne = originalVoterFindOne;
+    VoterlistData.create = originalVoterCreate;
+    databaseCache.connection = previousConnection;
+    databaseCache.promise = previousPromise;
+  }
+});
+
+test('pre-voterlist edits refresh source update time and device when its NIN is unchanged', async () => {
+  process.env.VOTERLIST_SESSION_SECRET = 'test-secret-value-that-is-at-least-thirty-two-characters';
+  const cookieResponse = mockResponse();
+  setSessionCookie(cookieResponse, createSession());
+  const originalConfigFindOne = Config.findOne;
+  const originalStartSession = mongoose.startSession;
+  const originalVoterFindOne = VoterlistData.findOne;
+  const originalVoterFindById = VoterlistData.findById;
+  const originalHistoryFindById = VoterlistHistory.findById;
+  const originalHistoryDeleteMany = VoterlistHistory.deleteMany;
+  const originalHistoryUpdateOne = VoterlistHistory.updateOne;
+  const databaseCache = global.voterlistMongoose;
+  const previousConnection = databaseCache.connection;
+  const previousPromise = databaseCache.promise;
+  const recordId = new mongoose.Types.ObjectId();
+  const sourceRecord = {
+    _id: 'ba1c84e38d4d4e16',
+    ninNumber: '123-456-789-0',
+    status: 'nin_updated',
+    updates: [],
+  };
+  const mainRecord = {
+    _id: recordId,
+    nin: sourceRecord.ninNumber,
+    fullName: 'EXAMPLE APPLICANT',
+    dobAd: '1990-01-02',
+    dobBs: '2046-09-18',
+    mobile: '9800000000',
+    status: 'NOT ONLINE',
+    notes: '',
+    voterListNumber: 'old-voter-number',
+    abedanNumber: 'old-application-number',
+    async save() {},
+    toObject() {
+      return { ...this, _id: String(this._id), save: undefined, toObject: undefined };
+    },
+  };
+  const collection = {
+    async findOne(filter) {
+      if (filter._id === sourceRecord._id) return structuredClone(sourceRecord);
+      return null;
+    },
+    async updateOne(_filter, update) {
+      Object.assign(sourceRecord, update.$set);
+      if (update.$push?.updates) sourceRecord.updates.push(update.$push.updates);
+      return { matchedCount: 1 };
+    },
+  };
+
+  Config.findOne = () => ({
+    select() { return this; },
+    async lean() { return { sessionVersion: 0 }; },
+  });
+  databaseCache.connection = { connection: { db: { collection: () => collection } } };
+  databaseCache.promise = null;
+  mongoose.startSession = async () => ({
+    async withTransaction(callback) { return callback(); },
+    async endSession() {},
+  });
+  VoterlistData.findById = () => ({ session: async () => mainRecord });
+  VoterlistData.findOne = () => ({ session: async () => null });
+  VoterlistHistory.findById = () => ({
+    session() { return this; },
+    async lean() { return { _id: recordId, updates: [] }; },
+  });
+  VoterlistHistory.deleteMany = async () => ({});
+  VoterlistHistory.updateOne = async () => ({});
+
+  try {
+    const response = await invoke(preVoterlistApi, {
+      method: 'PUT',
+      url: '/api/pre-voterlist',
+      headers: { cookie: cookieResponse.headers['Set-Cookie'].split(';')[0] },
+      body: {
+        id: sourceRecord._id,
+        recordId: String(recordId),
+        nin: '1234567890',
+        fullName: 'EXAMPLE APPLICANT',
+        dobAd: '1990-01-02',
+        dobBs: '2046-09-18',
+        mobile: '9800000001',
+        status: 'NOT ONLINE',
+        notes: '',
+      },
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.record._id, String(recordId));
+    assert.equal(response.body.recordCreated, false);
+    assert.equal(mainRecord.nin, '123-456-789-0');
+    assert.equal(mainRecord.mobile, '9800000001');
+    assert.equal(mainRecord.voterListNumber, 'old-voter-number');
+    assert.equal(mainRecord.abedanNumber, 'old-application-number');
+    assert.equal(sourceRecord.ninNumber, '123-456-789-0');
+    assert.ok(Number.isFinite(Date.parse(sourceRecord.updatedAt)));
+    assert.equal(sourceRecord.updatedDevice, 'Voterlist System device');
+    assert.equal(sourceRecord.updates.length, 0);
+  } finally {
+    Config.findOne = originalConfigFindOne;
+    mongoose.startSession = originalStartSession;
+    VoterlistData.findOne = originalVoterFindOne;
+    VoterlistData.findById = originalVoterFindById;
+    VoterlistHistory.findById = originalHistoryFindById;
+    VoterlistHistory.deleteMany = originalHistoryDeleteMany;
+    VoterlistHistory.updateOne = originalHistoryUpdateOne;
+    databaseCache.connection = previousConnection;
+    databaseCache.promise = previousPromise;
+  }
 });
 
 test('record deletion requires the admin password on every request', async () => {

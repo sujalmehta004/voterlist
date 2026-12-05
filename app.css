@@ -276,6 +276,9 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 .content.records-view { display: flex; width: 95vw; max-width: none; height: calc(100vh - 86px); height: calc(100dvh - 86px); margin: 70px auto 16px; flex-direction: column; overflow: hidden; overscroll-behavior: none; }
 .content.records-view #tab-records { display: flex; min-height: 0; flex: 1; flex-direction: column; }
 .content.records-view #tab-records .table-panel { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
+.content.records-view #tab-prevoterlist { display: flex; min-height: 0; flex: 1; flex-direction: column; }
+.content.records-view #tab-prevoterlist .table-panel { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
+.content.records-view #tab-prevoterlist .table-scroll { min-height: 0; max-height: none; flex: 1; overscroll-behavior: contain; }
 .tab {
   display: flex;
   align-items: center;
@@ -433,6 +436,59 @@ tr:last-child td { border-bottom: 0; }
 .record-row.status-row-pending td { background: #fffdf5; }
 .record-row.status-row-pending:hover td, .record-row.status-row-pending:focus-visible td { background: #fff9e8; }
 .record-row.status-row-not-online td { background: #fff; }
+.pre-voterlist-toolbar { display: grid; flex: 0 0 auto; grid-template-columns: max-content minmax(0, 1fr); align-items: end; gap: 12px; }
+.pre-voterlist-status-filters { display: flex; width: max-content; max-width: 100%; gap: 5px; margin-bottom: 14px; padding: 3px; border: 1px solid #e1e8e9; border-radius: 10px; background: #f7fafa; }
+.pre-voterlist-filter { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #536a75; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.pre-voterlist-filter:hover, .pre-voterlist-filter:focus-visible { background: #fff; outline: none; }
+.pre-voterlist-filter.active { border-color: #dce6e8; background: #fff; box-shadow: 0 2px 6px rgba(23, 43, 58, .06); color: #315a78; }
+.pre-voterlist-filter[data-status="pending_nin"] { color: #98600d; }
+.pre-voterlist-filter[data-status="pending_nin"].active { background: #fffbed; }
+.pre-voterlist-filter[data-status="nin_updated"] { color: #257653; }
+.pre-voterlist-filter[data-status="nin_updated"].active { background: #f0faf5; }
+.pre-voterlist-filter-count { min-width: 20px; padding: 2px 6px; border-radius: 99px; background: #e9f0f3; color: inherit; font-size: 10px; text-align: center; }
+.pre-voterlist-filter[data-status="pending_nin"] .pre-voterlist-filter-count { background: #ffec91; color: #7d5411; }
+.pre-voterlist-filter[data-status="nin_updated"] .pre-voterlist-filter-count { background: #d9f3e7; color: #287452; }
+.pre-voterlist-filters { display: grid; grid-template-columns: minmax(240px, 2fr) minmax(180px, 1.2fr) minmax(200px, 1.1fr) auto; align-items: end; gap: 12px; margin-bottom: 14px; }
+.pre-voterlist-filters .field label { min-height: 15px; font-size: 12px; font-weight: 550; }
+.pre-voterlist-filters input, .pre-voterlist-filters select { min-width: 0; min-height: 42px; padding: 9px 12px; border-color: #e3d8d1; border-radius: 9px; font-size: 13px; }
+.pre-voterlist-date-input { display: flex; min-width: 0; }
+.pre-voterlist-date-input input { min-width: 0; border-radius: 9px 0 0 9px; }
+.pre-voterlist-date-input button { width: 42px; min-width: 42px; border: 1px solid #e3d8d1; border-left: 0; border-radius: 0 9px 9px 0; background: #fff; color: #a75a37; font-size: 17px; }
+.pre-voterlist-date-input button:hover, .pre-voterlist-date-input button:focus-visible { background: #fff7f2; outline: none; }
+.pre-voterlist-filters input[type="search"]::placeholder { color: #9aa5b2; }
+.pre-voterlist-sync { min-height: 42px; gap: 7px; color: #aa4a1f; border-color: #ead9cf; white-space: nowrap; }
+.pre-voterlist-sync:hover { background: #fff7f2; }
+.pre-voterlist-sync.is-syncing span { animation: check-spin .8s linear infinite; }
+.pre-voterlist-table-heading { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; margin: 0 -24px 0; padding: 15px 24px 12px; border: 1px solid #eee3dc; border-bottom: 0; border-radius: 12px 12px 0 0; }
+.pre-voterlist-table-heading h2 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 15px; }
+.pre-voterlist-table-heading h2 .count { background: #faeee7; color: #bc5429; }
+.pre-voterlist-table-heading > .muted { color: #72839a; }
+.pre-voterlist-table { min-width: 1050px; }
+.pre-voterlist-table th { padding: 12px; background: #fbf3ee; color: #80665b; }
+.pre-voterlist-table td { padding: 13px 12px; font-size: 12px; }
+.pre-voterlist-table tr.pre-voterlist-row-pending td { background: #fffdf5; }
+.pre-voterlist-table tr.pre-voterlist-row-updated td { background: #eff9f1; }
+.pre-voterlist-table tr.pre-voterlist-row-pending td:first-child { box-shadow: inset 3px 0 #f1dfb5; }
+.pre-voterlist-table tr.pre-voterlist-row-updated td:first-child { box-shadow: inset 3px 0 #cbe7d8; }
+.pre-voterlist-table tbody tr[tabindex="0"] { cursor: pointer; }
+.pre-voterlist-table tr.pre-voterlist-row-pending:hover td, .pre-voterlist-table tr.pre-voterlist-row-pending:focus-visible td { background: #fff9e8; }
+.pre-voterlist-table tr.pre-voterlist-row-updated:hover td, .pre-voterlist-table tr.pre-voterlist-row-updated:focus-visible td { background: #e4f4e8; }
+.pre-voterlist-reference { display: inline-block; padding: 4px 7px; border: 1px solid #e6e9e9; border-radius: 6px; background: rgba(255,255,255,.82); color: #526971; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.pre-voterlist-applicant strong, .pre-voterlist-applicant span, .pre-voterlist-dob-mobile strong, .pre-voterlist-dob-mobile span, .pre-voterlist-date-cell strong, .pre-voterlist-date-cell span { display: block; }
+.pre-voterlist-applicant strong { color: #3a5660; font-size: 13px; font-weight: 650; }
+.pre-voterlist-applicant span, .pre-voterlist-dob-mobile span, .pre-voterlist-date-cell span { margin-top: 3px; color: #70849a; font-size: 11px; }
+.pre-voterlist-dob-mobile strong, .pre-voterlist-date-cell strong { color: #4a6570; font-size: 12px; font-weight: 550; }
+.pre-voterlist-status { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid transparent; border-radius: 99px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.pre-voterlist-status::before { width: 7px; height: 7px; border-radius: 50%; background: currentColor; content: ""; }
+.pre-voterlist-status.pending { border-color: #f4d45d; background: #fff3a9; color: #8a5a09; }
+.pre-voterlist-status.updated { border-color: #a8e8ce; background: #e4f7ed; color: #20734f; }
+.pre-voterlist-nin-value { display: inline-block; margin-left: 6px; padding: 4px 7px; border: 1px solid #b8efd5; border-radius: 6px; background: #f3fff9; color: #117254; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; white-space: nowrap; }
+.pre-voterlist-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pre-voterlist-actions .button { min-height: 31px; padding: 6px 9px; border-radius: 7px; font-size: 11px; }
+.pre-voterlist-actions .pre-voterlist-nin-entry-action { color: #16595a; border-color: #cedfe0; background: #fff; font-weight: 600; }
+.pre-voterlist-actions .pre-voterlist-nin-entry-action:hover { background: #eef8f7; border-color: #91b9b6; }
+.pre-voterlist-details-dialog { max-height: min(90vh, 900px); overscroll-behavior: contain; }
+html:has(#preVoterlistDetailsDialog[open]), body:has(#preVoterlistDetailsDialog[open]) { overflow: hidden; overscroll-behavior: none; }
 .record-row.status-row-not-online:hover td, .record-row.status-row-not-online:focus-visible td { background: #f4f7f8; }
 .mobile-copy-button { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
 .mobile-copy-button:hover, .mobile-copy-button:focus-visible { color: var(--teal-dark); text-decoration: none; outline: none; }
@@ -696,6 +752,9 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
 
 @media (max-width: 1200px) {
   .table-filters { grid-template-columns: minmax(200px, 2fr) minmax(180px, 1.2fr) minmax(170px, 1.1fr) minmax(160px, 1fr) auto; }
+  .pre-voterlist-toolbar { grid-template-columns: 1fr; gap: 0; }
+  .pre-voterlist-status-filters { margin-bottom: 10px; }
+  .pre-voterlist-filters { grid-template-columns: minmax(200px, 2fr) minmax(170px, 1.2fr) minmax(180px, 1.1fr) auto; }
   .status-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .clear-filters { justify-self: start; }
 }
@@ -718,6 +777,13 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
   .floating-tabs { max-width: 72%; justify-content: flex-start; overflow-x: auto; }
   .content { width: 92vw; margin-top: 72px; }
   .content.records-view, .content.entry-view { height: calc(100vh - 84px); height: calc(100dvh - 84px); margin: 72px auto 12px; }
+  .pre-voterlist-status-filters { width: 100%; justify-content: space-between; gap: 2px; margin-bottom: 10px; }
+  .pre-voterlist-filter { gap: 4px; padding: 7px 8px; font-size: 10px; }
+  .pre-voterlist-filters { grid-template-columns: 1fr; gap: 8px; }
+  .pre-voterlist-filters .field label { min-height: 0; }
+  .pre-voterlist-sync { justify-self: start; min-width: 92px; }
+  .pre-voterlist-table-heading { align-items: flex-start; flex-direction: column; gap: 5px; margin-right: -17px; margin-left: -17px; padding: 12px 17px 10px; }
+  .pre-voterlist-table-heading > .muted { font-size: 10px; }
   .tab { flex: 0 0 auto; justify-content: center; padding: 9px 8px; font-size: 11px; white-space: nowrap; }
   .form-panel, .table-panel { padding: 17px; }
   .form-grid, .verify-fields, .table-filters { grid-template-columns: 1fr; }

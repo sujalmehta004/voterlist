@@ -1,5 +1,9 @@
 const state = {
   records: [],
+  preVoterlistRecords: [],
+  preVoterlistLoaded: false,
+  preVoterlistStatusFilter: 'pending_nin',
+  preVoterlistEditingId: null,
   currentTab: 'entry',
   workspaceSettings: {
     hideEntryTab: false,
@@ -47,6 +51,7 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const RECORDS_CACHE_KEY = 'voterlist-records-cache-v1';
+const PRE_VOTERLIST_CACHE_KEY = 'voterlist-pre-voterlist-cache-v1';
 const RECORD_COLUMNS_KEY = 'voterlist-visible-record-columns-v1';
 const WORKSPACE_SETTINGS_KEY = 'voterlist-workspace-settings-v1';
 const RECORDS_TOOLBAR_STATE_KEY = 'voterlist-records-toolbar-state-v1';
@@ -379,7 +384,7 @@ async function softRefresh() {
   if (state.refreshingRecords) return;
   state.refreshingRecords = true;
   document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
-  showToast('Refreshing records…');
+  showToast('Refreshing records and PreVoterlist…');
   try {
     if (state.checkingAll) {
       state.stopBatchRequested = true;
@@ -400,9 +405,17 @@ async function softRefresh() {
     $('updatedDateFilter').value = '';
     $('registrationSort').value = 'NEWEST';
     state.selectedStatusFilter = 'NOT DONE';
-    const loaded = await loadRecords({ force: true });
-    if (loaded) {
-      showToast('Records synced. Forms, searches, and filters have been cleared.');
+    $('preVoterlistSearch').value = '';
+    $('preVoterlistDateFilter').value = '';
+    $('preVoterlistSort').value = 'PENDING_NEWEST';
+    state.preVoterlistStatusFilter = 'pending_nin';
+    renderPreVoterlist();
+    const [recordsLoaded, preVoterlistLoaded] = await Promise.all([
+      loadRecords({ force: true }),
+      loadPreVoterlist({ force: true }),
+    ]);
+    if (recordsLoaded && preVoterlistLoaded) {
+      showToast('Records and PreVoterlist synced. Forms, searches, and filters have been cleared.');
     }
   } finally {
     state.stopBatchRequested = false;
@@ -645,6 +658,42 @@ function cacheRecordsOrNotify() {
   }
 }
 
+function cachePreVoterlist() {
+  try {
+    localStorage.setItem(PRE_VOTERLIST_CACHE_KEY, JSON.stringify(state.preVoterlistRecords));
+    return true;
+  } catch (error) {
+    console.error('Could not cache pre-voterlist records locally:', error);
+    return false;
+  }
+}
+
+function cachePreVoterlistOrNotify() {
+  if (!cachePreVoterlist()) {
+    showToast('PreVoterlist synced, but could not be saved in this browser cache.', true);
+  }
+}
+
+function loadCachedPreVoterlist() {
+  try {
+    const cached = localStorage.getItem(PRE_VOTERLIST_CACHE_KEY);
+    if (!cached) return false;
+    const records = JSON.parse(cached);
+    if (!Array.isArray(records)
+      || records.some((record) => !record || typeof record !== 'object' || typeof record._id !== 'string')) {
+      localStorage.removeItem(PRE_VOTERLIST_CACHE_KEY);
+      return false;
+    }
+    state.preVoterlistRecords = records;
+    renderPreVoterlist();
+    return true;
+  } catch (error) {
+    console.error('Could not read cached pre-voterlist records:', error);
+    showToast('Saved PreVoterlist data could not be read. Sync to load the database records.', true);
+    return false;
+  }
+}
+
 function loadRecordColumnPreferences() {
   try {
     const saved = localStorage.getItem(RECORD_COLUMNS_KEY);
@@ -865,14 +914,14 @@ function formatIsoDateInput(input) {
 function setTab(tabName) {
   const requestedButton = document.querySelector(`.tab[data-tab="${tabName}"]`);
   if (!requestedButton || requestedButton.hidden) {
-    tabName = ['entry', 'old-entry', 'records']
+    tabName = ['entry', 'old-entry', 'records', 'prevoterlist']
       .find((name) => !document.querySelector(`.tab[data-tab="${name}"]`).hidden) || 'entry';
   }
   state.currentTab = tabName;
   const lockPageScroll = tabName === 'entry' || tabName === 'old-entry';
   document.documentElement.classList.toggle('page-scroll-locked', lockPageScroll);
   document.body.classList.toggle('page-scroll-locked', lockPageScroll);
-  document.querySelector('.content').classList.toggle('records-view', tabName === 'records');
+  document.querySelector('.content').classList.toggle('records-view', tabName === 'records' || tabName === 'prevoterlist');
   document.querySelector('.content').classList.toggle('entry-view', tabName === 'entry' || tabName === 'old-entry');
   document.querySelectorAll('.tab').forEach((button) => {
     button.classList.toggle('active', button.dataset.tab === tabName);
@@ -880,6 +929,7 @@ function setTab(tabName) {
   document.querySelectorAll('.tab-panel').forEach((panel) => {
     panel.classList.toggle('hidden', panel.id !== `tab-${tabName}`);
   });
+  if (tabName === 'prevoterlist') void loadPreVoterlist();
 }
 
 function matchesRecordSearch(record, search) {
@@ -1378,7 +1428,45 @@ function openDateFilterDialog(filterType) {
   $('dateFilterDialog').showModal();
 }
 
+function openPreVoterlistDatePicker() {
+  const dateDialog = $('dateFilterDialog');
+  let selectedDate = $('preVoterlistDateFilter').value.trim();
+  try {
+    if (!isValidBsDate(selectedDate)) {
+      const today = new Date();
+      selectedDate = convertDateValue(
+        `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`,
+        'ad',
+      );
+    }
+    const [year, month] = selectedDate.split('-').map(Number);
+    dateDialog.dataset.filterType = 'pre-voterlist';
+    $('dateFilterDialogTitle').textContent = 'Pre-voterlist registration date';
+    $('dateFilterDateInputs').classList.remove('hidden');
+    $('dateFilterBsLabel').textContent = 'Choose or enter a Nepali date (BS)';
+    $('dateFilterBsInput').value = selectedDate;
+    $('nepaliCalendar').dataset.year = String(year);
+    $('nepaliCalendar').dataset.month = String(month);
+    $('nepaliCalendar').classList.remove('hidden');
+    $('toggleNepaliCalendar').setAttribute('aria-expanded', 'true');
+    $('dateFilterOptionHeading').textContent = 'Or clear the date filter';
+    $('dateFilterPeriodOptions').innerHTML = `
+      <button class="date-filter-period-option" type="button" data-date-period="ALL">All dates</button>
+    `;
+    renderNepaliCalendar();
+    dateDialog.showModal();
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
 function applyDateFilterPeriod(period) {
+  if ($('dateFilterDialog').dataset.filterType === 'pre-voterlist') {
+    $('preVoterlistDateFilter').value = '';
+    $('dateFilterDialog').close();
+    renderPreVoterlist();
+    return;
+  }
   if ($('dateFilterDialog').dataset.filterType === 'sort') {
     $('registrationSort').value = period;
     $('dateFilterDialog').close();
@@ -1409,6 +1497,12 @@ function applyBsDateFilter(dateValue) {
   try {
     const adDate = convertDateValue(dateValue.trim(), 'bs');
     if (!adDate) throw new Error('Enter a valid Nepali date as YYYY-MM-DD.');
+    if ($('dateFilterDialog').dataset.filterType === 'pre-voterlist') {
+      $('preVoterlistDateFilter').value = dateValue.trim();
+      $('dateFilterDialog').close();
+      renderPreVoterlist();
+      return;
+    }
     applyExactDateFilter(adDate);
   } catch (error) {
     showToast(error.message, true);
@@ -1628,6 +1722,7 @@ async function openRecordUpdatesHistory() {
 
 function resetRecordForm() {
   state.editingRecordId = null;
+  state.preVoterlistEditingId = null;
   $('recordForm').reset();
   $('oldRecordForm').reset();
   $('status').value = 'NOT ONLINE';
@@ -1642,6 +1737,7 @@ function resetRecordForm() {
 }
 
 function beginRecordEdit(record) {
+  state.preVoterlistEditingId = null;
   state.editingRecordId = record._id;
   const statusSelect = $('recordForm').elements.status;
   statusSelect.querySelector('option[value="DONE"]').hidden = false;
@@ -1660,6 +1756,51 @@ function beginRecordEdit(record) {
   $('saveRecordButton').disabled = true;
   $('updateConfirmText').value = '';
   $('recordDetailsDialog').close();
+  setTab('entry');
+  $('nin').focus();
+}
+
+function beginPreVoterlistEntry(sourceRecord) {
+  if (state.editingRecordId || state.preVoterlistEditingId) {
+    showToast('Finish or cancel the current record edit before opening another NIN entry.', true);
+    return;
+  }
+  const form = $('recordForm');
+  const sourceNin = String(sourceRecord.ninNumber || '').replace(/\D/g, '');
+  const mainRecord = sourceNin
+    ? state.records.find((record) => String(record.nin || '').replace(/\D/g, '') === sourceNin)
+    : null;
+  const dobBs = [sourceRecord.dobLoc, sourceRecord.dob]
+    .find((value) => /^\d{4}-\d{2}-\d{2}$/.test(value || '')) || '';
+  let dobAd = mainRecord?.dobAd || '';
+  if (!dobAd && dobBs) {
+    try {
+      dobAd = convertDateValue(dobBs, 'bs');
+    } catch (error) {
+      console.error('Could not convert the pre-voterlist date of birth:', error);
+      showToast(error.message, true);
+    }
+  }
+
+  state.preVoterlistEditingId = sourceRecord._id;
+  state.editingRecordId = mainRecord?._id || null;
+  form.reset();
+  form.elements.nin.value = formatNin(sourceRecord.ninNumber);
+  form.elements.fullName.value = mainRecord?.fullName || sourceRecord.applicantNameEn || '';
+  form.elements.dobBs.value = mainRecord?.dobBs || dobBs;
+  form.elements.dobAd.value = dobAd;
+  form.elements.mobile.value = String(mainRecord?.mobile || sourceRecord.mobilePhone || '').replace(/\D/g, '').slice(0, 10);
+  form.elements.status.querySelector('option[value="DONE"]').hidden = !mainRecord;
+  form.elements.status.value = mainRecord ? recordStatus(mainRecord) : 'NOT ONLINE';
+  form.elements.notes.value = mainRecord?.notes || '';
+  $('simpleFormTitle').textContent = 'Update voter record';
+  $('saveRecordButton').textContent = 'Update voter record';
+  $('cancelEditButton').classList.remove('hidden');
+  $('updateConfirmation').classList.remove('hidden');
+  form.closest('.simple-form-panel').classList.add('edit-mode');
+  $('saveRecordButton').disabled = true;
+  $('updateConfirmText').value = '';
+  $('preVoterlistDetailsDialog').close();
   setTab('entry');
   $('nin').focus();
 }
@@ -1858,6 +1999,222 @@ async function loadRecords({ force = false } = {}) {
   }
 }
 
+function preVoterlistStatus(record) {
+  const status = String(record.status || '').toLowerCase();
+  if (status === 'nin_updated') return 'nin_updated';
+  if (status === 'pending_nin') return 'pending_nin';
+  return 'other';
+}
+
+function preVoterlistDateCell(value, updatedDevice = '') {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) {
+    return `<div class="pre-voterlist-date-cell"><strong>—</strong><span>—</span></div>`;
+  }
+  const relative = daysSince(value);
+  return `
+    <div class="pre-voterlist-date-cell">
+      <strong>${escapeHtml(date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}</strong>
+      <span>${relative === '0 days ago' ? 'Today' : escapeHtml(relative)}</span>
+      ${updatedDevice ? `<span>From ${escapeHtml(updatedDevice)}</span>` : ''}
+    </div>`;
+}
+
+function matchesPreVoterlistDate(record, dateBs) {
+  const dateValue = dateBs.trim();
+  if (!dateValue || !/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) return true;
+  let dateAd;
+  try {
+    dateAd = convertDateValue(dateValue, 'bs');
+  } catch (error) {
+    console.error('Could not convert the pre-voterlist date filter:', error);
+    return false;
+  }
+  if (!dateAd) return false;
+  const createdAt = new Date(record.createdAt);
+  return !Number.isNaN(createdAt.getTime()) && createdAt.toISOString().slice(0, 10) === dateAd;
+}
+
+function preVoterlistDobAd(record) {
+  if (!record.dob || !getNepaliDateClass()) return '';
+  try {
+    return convertDateValue(record.dob, 'bs');
+  } catch (error) {
+    console.error('Could not convert a pre-voterlist date of birth for search:', error);
+    return '';
+  }
+}
+
+function visiblePreVoterlistRecords() {
+  const query = $('preVoterlistSearch').value.trim().toLocaleLowerCase();
+  const dateBs = $('preVoterlistDateFilter').value;
+  const records = state.preVoterlistRecords.filter((record) => {
+    const status = preVoterlistStatus(record);
+    if (state.preVoterlistStatusFilter !== 'all' && status !== state.preVoterlistStatusFilter) return false;
+    if (!matchesPreVoterlistDate(record, dateBs)) return false;
+    if (!query) return true;
+    const dobAd = preVoterlistDobAd(record);
+    return [
+      record.requestNumber,
+      record.applicantNameEn,
+      record.applicantNameNp,
+      record.ninNumber,
+      record.mobilePhone,
+      record.dob,
+      record.dobLoc,
+      dobAd,
+      record.citizenshipNo,
+    ].some((value) => String(value || '').toLocaleLowerCase().includes(query));
+  });
+  const timestamp = (record) => {
+    const value = new Date(record.createdAt).getTime();
+    return Number.isNaN(value) ? 0 : value;
+  };
+  const sort = $('preVoterlistSort').value;
+  return records.sort((left, right) => {
+    if (sort === 'PENDING_NEWEST') {
+      const statusOrder = Number(preVoterlistStatus(left) !== 'pending_nin')
+        - Number(preVoterlistStatus(right) !== 'pending_nin');
+      if (statusOrder) return statusOrder;
+      return timestamp(right) - timestamp(left);
+    }
+    if (sort === 'NIN_UPDATED') {
+      const statusOrder = Number(preVoterlistStatus(left) !== 'nin_updated')
+        - Number(preVoterlistStatus(right) !== 'nin_updated');
+      if (statusOrder) return statusOrder;
+      return timestamp(right) - timestamp(left);
+    }
+    return sort === 'OLDEST'
+      ? timestamp(left) - timestamp(right)
+      : timestamp(right) - timestamp(left);
+  });
+}
+
+function renderPreVoterlist() {
+  const allCount = state.preVoterlistRecords.length;
+  const pendingCount = state.preVoterlistRecords.filter((record) => preVoterlistStatus(record) === 'pending_nin').length;
+  const updatedCount = state.preVoterlistRecords.filter((record) => preVoterlistStatus(record) === 'nin_updated').length;
+  $('preVoterlistCount').textContent = String(allCount);
+  $('preVoterlistStatusFilters').innerHTML = [
+    { status: 'all', label: 'All', count: allCount },
+    { status: 'pending_nin', label: 'Pending NIN', count: pendingCount },
+    { status: 'nin_updated', label: 'NIN Updated', count: updatedCount },
+  ].map(({ status, label, count }) => `
+    <button class="pre-voterlist-filter${state.preVoterlistStatusFilter === status ? ' active' : ''}" type="button" data-status="${status}" aria-pressed="${state.preVoterlistStatusFilter === status}">
+      ${label}<span class="pre-voterlist-filter-count">${count}</span>
+    </button>
+  `).join('');
+
+  const records = visiblePreVoterlistRecords();
+  $('preVoterlistFilteredCount').textContent = String(records.length);
+  $('preVoterlistBody').innerHTML = records.length
+    ? records.map((record) => {
+      const status = preVoterlistStatus(record);
+      const isUpdated = status === 'nin_updated';
+      const statusLabel = isUpdated ? 'NIN Updated' : status === 'pending_nin' ? 'Pending NIN' : 'Unknown status';
+      const dob = record.dobLoc || record.dob || '—';
+      return `
+        <tr class="pre-voterlist-row-${isUpdated ? 'updated' : 'pending'}" data-record-id="${escapeHtml(record._id)}" tabindex="0" aria-label="Open details for ${escapeHtml(record.applicantNameEn || 'applicant')}">
+          <td><code class="pre-voterlist-reference">${escapeHtml(record.requestNumber || '—')}</code></td>
+          <td>
+            <div class="pre-voterlist-applicant">
+              <strong>${escapeHtml(record.applicantNameEn || '—')}</strong>
+              <span>${escapeHtml(record.applicantNameNp || '')}</span>
+            </div>
+          </td>
+          <td>
+            <span class="pre-voterlist-status ${isUpdated ? 'updated' : 'pending'}">${statusLabel}</span>
+            ${isUpdated ? `<span class="pre-voterlist-nin-value">${escapeHtml(formatNin(record.ninNumber) || record.ninNumber)}</span>` : ''}
+          </td>
+          <td>
+            <div class="pre-voterlist-dob-mobile">
+              <strong>${escapeHtml(dob)}</strong>
+              <span>${escapeHtml(record.mobilePhone || '—')} · CC: ${escapeHtml(record.citizenshipNo || '—')}</span>
+            </div>
+          </td>
+          <td>${preVoterlistDateCell(record.createdAt)}</td>
+          <td>${preVoterlistDateCell(record.updatedAt, record.updatedDevice)}</td>
+          <td>
+            <div class="pre-voterlist-actions">
+              <button class="button pre-voterlist-nin-entry-action" type="button" data-pre-voterlist-action="entry" data-record-id="${escapeHtml(record._id)}">NIN Number Entry</button>
+            </div>
+          </td>
+        </tr>`;
+    }).join('')
+    : `<tr><td class="empty-row" colspan="7">${state.preVoterlistRecords.length ? 'No pre-voterlist records match the current filters.' : 'No pre-voterlist records found.'}</td></tr>`;
+}
+
+async function loadPreVoterlist({ force = false } = {}) {
+  if (!force && state.preVoterlistLoaded) {
+    renderPreVoterlist();
+    return true;
+  }
+  const button = $('syncPreVoterlistButton');
+  button.disabled = true;
+  button.classList.add('is-syncing');
+  try {
+    const { records } = await apiRequest('/api/pre-voterlist', { cache: 'no-store' });
+    state.preVoterlistRecords = Array.isArray(records) ? records : [];
+    state.preVoterlistLoaded = true;
+    cachePreVoterlistOrNotify();
+    renderPreVoterlist();
+    return true;
+  } catch (error) {
+    if (error.message.includes('Sign in')) {
+      setScreen('loginScreen');
+      return false;
+    }
+    showToast(error.message, true);
+    return false;
+  } finally {
+    button.disabled = false;
+    button.classList.remove('is-syncing');
+  }
+}
+
+function renderPreVoterlistHistory(updates = []) {
+  if (!updates.length) return '<p class="muted small-text">No update history has been recorded for this pre-voterlist record yet.</p>';
+  return [...updates].reverse().map((update, index) => `
+    <article class="update-history-item">
+      <header>
+        <strong>${escapeHtml(update.action || `Update ${updates.length - index}`)}</strong>
+        <time>${escapeHtml(formatDate(update.at))}</time>
+      </header>
+      <div class="update-history-changes">
+        ${(update.changedFields || []).map((field) => `
+          <div class="update-history-change">
+            <span class="pre-voterlist-history-change">${escapeHtml(field)}</span>
+          </div>
+        `).join('')}
+      </div>
+    </article>
+  `).join('');
+}
+
+function findPreVoterlistRecord(recordId) {
+  return state.preVoterlistRecords.find((record) => record._id === recordId);
+}
+
+function openPreVoterlistDetails(record) {
+  $('preVoterlistDetailsDialog').dataset.recordId = record._id;
+  $('preVoterlistDetailsTitle').textContent = record.applicantNameEn || 'Applicant details';
+  $('preVoterlistDetailsContent').innerHTML = `
+    <div class="record-modal-grid">
+      <div><span>Reference number</span><strong>${escapeHtml(record.requestNumber || '—')}</strong></div>
+      <div><span>Applicant</span><strong>${escapeHtml(record.applicantNameEn || '—')}</strong></div>
+      <div><span>Applicant (Nepali)</span><strong>${escapeHtml(record.applicantNameNp || '—')}</strong></div>
+      <div><span>NID / NIN</span><strong>${escapeHtml(record.ninNumber || 'Pending NIN')}</strong></div>
+      <div><span>Status</span><strong>${preVoterlistStatus(record) === 'nin_updated' ? 'NIN Updated' : 'Pending NIN'}</strong></div>
+      <div><span>Date of birth (BS)</span><strong>${escapeHtml(record.dobLoc || record.dob || '—')}</strong></div>
+      <div><span>Mobile number</span><strong>${escapeHtml(record.mobilePhone || '—')}</strong></div>
+      <div><span>Citizenship number</span><strong>${escapeHtml(record.citizenshipNo || '—')}</strong></div>
+      <div><span>Registered</span><strong>${escapeHtml(formatDate(record.createdAt))}</strong></div>
+      <div><span>Last updated</span><strong>${escapeHtml(formatDate(record.updatedAt))}${record.updatedDevice ? ` · From ${escapeHtml(record.updatedDevice)}` : ''}</strong></div>
+    </div>`;
+  $('preVoterlistHistoryContent').innerHTML = renderPreVoterlistHistory(record.updates);
+  $('preVoterlistDetailsDialog').showModal();
+}
+
 async function handleLogin(event) {
   event.preventDefault();
   const message = $('loginMessage');
@@ -1873,6 +2230,7 @@ async function handleLogin(event) {
     setScreen('appScreen');
     await syncWorkspaceSettings();
     loadCachedRecords();
+    loadCachedPreVoterlist();
     await loadRecords({ force: true });
   } catch (error) {
     message.textContent = error.message;
@@ -1885,7 +2243,8 @@ async function handleCreateRecord(event, entryType = 'standard') {
   event.preventDefault();
   const form = event.currentTarget;
   const button = form.querySelector('button[type="submit"]');
-  const isEditing = Boolean(state.editingRecordId);
+  const isPreVoterlistEdit = Boolean(state.preVoterlistEditingId);
+  const isEditing = Boolean(state.editingRecordId || isPreVoterlistEdit);
   if (entryType === 'old' && isEditing) {
     showToast('Finish or cancel the current record edit before adding an old entry.', true);
     return;
@@ -1926,22 +2285,42 @@ async function handleCreateRecord(event, entryType = 'standard') {
         }
         : {}),
     };
-    const result = await apiRequest('/api/records', {
+    const result = await apiRequest(isPreVoterlistEdit ? '/api/pre-voterlist' : '/api/records', {
       method: isEditing ? 'PUT' : 'POST',
-      body: JSON.stringify(isEditing
-        ? { ...payload, recordId: state.editingRecordId, confirmText: $('updateConfirmText').value }
-        : payload),
+      body: JSON.stringify(isPreVoterlistEdit
+        ? {
+          ...payload,
+          id: state.preVoterlistEditingId,
+          ...(state.editingRecordId ? { recordId: state.editingRecordId } : {}),
+        }
+        : isEditing
+          ? { ...payload, recordId: state.editingRecordId, confirmText: $('updateConfirmText').value }
+          : payload),
     });
-    if (isEditing && result.unchanged) {
+    if (isEditing && !isPreVoterlistEdit && result.unchanged) {
       resetRecordForm();
       setTab('records');
       showToast('No changes were made to this record.');
       return;
     }
     if (isEditing) {
-      state.records = state.records.map((record) => record._id === result.record._id
-        ? { ...result.record, uniqueSearchResponses: record.uniqueSearchResponses || [] }
-        : record);
+      const previousRecord = state.records.find((record) => record._id === result.record._id);
+      const savedRecord = {
+        ...result.record,
+        uniqueSearchResponses: previousRecord?.uniqueSearchResponses || [],
+      };
+      state.records = result.recordCreated || !previousRecord
+        ? [savedRecord, ...state.records.filter((record) => record._id !== savedRecord._id)]
+        : state.records.map((record) => record._id === savedRecord._id ? savedRecord : record);
+      if (isPreVoterlistEdit && result.preVoterlistRecord) {
+        const hasSourceRecord = state.preVoterlistRecords.some((record) => record._id === result.preVoterlistRecord._id);
+        state.preVoterlistRecords = hasSourceRecord
+          ? state.preVoterlistRecords.map((record) => (
+            record._id === result.preVoterlistRecord._id ? result.preVoterlistRecord : record
+          ))
+          : [result.preVoterlistRecord, ...state.preVoterlistRecords];
+        cachePreVoterlistOrNotify();
+      }
       resetRecordForm();
     } else {
       form.reset();
@@ -1953,7 +2332,12 @@ async function handleCreateRecord(event, entryType = 'standard') {
     cacheRecordsOrNotify();
     renderRecords();
     if (isEditing) {
-      showToast('Voter record updated.');
+      if (isPreVoterlistEdit) renderPreVoterlist();
+      showToast(isPreVoterlistEdit
+        ? result.recordCreated
+          ? 'Pre-voterlist record updated and voter record created.'
+          : 'Pre-voterlist record and voter record updated.'
+        : 'Voter record updated.');
       setTab('records');
       openRecordDetails(result.record);
     } else {
@@ -1964,7 +2348,7 @@ async function handleCreateRecord(event, entryType = 'standard') {
   } catch (error) {
     showToast(error.message, true);
   } finally {
-    button.disabled = entryType === 'standard' && state.editingRecordId
+    button.disabled = entryType === 'standard' && (state.editingRecordId || state.preVoterlistEditingId)
       ? $('updateConfirmText').value !== 'UPDATE'
       : false;
   }
@@ -2486,9 +2870,11 @@ function printCardMarkup(record, index) {
           <div class="print-qr" data-print-qr="${index}"></div>
         </div>
         <ul class="print-note">
-          <li>राष्ट्रिय परिचयपत्र अनलाइन सक्रिय भएपछि त्यसको जानकारीको सन्देश तपाईंको फोनमा प्राप्त हुनेछ।</li>
+          <li>राष्ट्रिय परिचयपत्र अनलाइनमा सक्रिय भएपछि करिब २४ घण्टाभित्र हामीले दर्ता गरेको मतदाता सूचीसम्बन्धी सन्देश तपाईंलाई प्राप्त हुनेछ।</li>
           <li>सन्देश प्राप्त भएपछि यहाँ दर्ता गरिएको विवरण अनलाइनमा हेर्न सक्नुहुनेछ।</li>
           <li>तपाईंको निवेदनको स्थिति जाँच गर्न QR स्क्यान गर्नुहोस्। सबै अपडेट यहीँ उपलब्ध हुनेछन्।</li>
+          <li>मतदान गर्न जाँदा नागरिकता प्रमाणपत्र अनिवार्य रूपमा साथमा लिएर जानुहोस्।</li>
+          <li>यो काजल पसलको रेकर्ड मात्र हो।</li>
           <li>तपाईंसँग WhatsApp नम्बर भएमा दर्ता गरिएको PDF उक्त नम्बरमा पठाइनेछ।</li>
         </ul>
         <footer class="print-footer">
@@ -3021,8 +3407,7 @@ async function showPublicVerification(code) {
   await refreshPublicVerification();
 }
 
-function wireRecordEntryForm(form, entryType) {
-  form.addEventListener('submit', (event) => handleCreateRecord(event, entryType));
+function wireRecordEntryFields(form, entryType) {
   form.elements.nin.addEventListener('input', (event) => formatNinInput(event.currentTarget));
   form.elements.mobile.addEventListener('input', (event) => {
     event.currentTarget.value = event.currentTarget.value.replace(/\D/g, '').slice(0, 10);
@@ -3056,6 +3441,11 @@ function wireRecordEntryForm(form, entryType) {
   }
 }
 
+function wireRecordEntryForm(form, entryType) {
+  form.addEventListener('submit', (event) => handleCreateRecord(event, entryType));
+  wireRecordEntryFields(form, entryType);
+}
+
 async function initializeApp() {
   wireAppInstallation();
   const url = new URL(window.location.href);
@@ -3073,7 +3463,8 @@ async function initializeApp() {
     if (!event.deltaY || !document.querySelector('.content').classList.contains('records-view')) return;
     if (event.target.closest('dialog[open], .table-scroll')) return;
     event.preventDefault();
-    const tableScroll = document.querySelector('.table-scroll');
+    const tableScroll = document.querySelector(`#tab-${state.currentTab} .table-scroll`);
+    if (!tableScroll) return;
     const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE
       ? event.deltaY * 16
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
@@ -3087,7 +3478,8 @@ async function initializeApp() {
     if (!tableContent.classList.contains('records-view') || event.altKey || event.ctrlKey || event.metaKey) return;
     if ($('appScreen').classList.contains('hidden') || document.querySelector('dialog[open]')) return;
     if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
-    const tableScroll = document.querySelector('.table-scroll');
+    const tableScroll = document.querySelector(`#tab-${state.currentTab} .table-scroll`);
+    if (!tableScroll) return;
     const distance = 40;
     if (event.key === 'ArrowDown') tableScroll.scrollTop += distance;
     else if (event.key === 'ArrowUp') tableScroll.scrollTop -= distance;
@@ -3100,7 +3492,7 @@ async function initializeApp() {
   wireRecordEntryForm($('recordForm'), 'standard');
   wireRecordEntryForm($('oldRecordForm'), 'old');
   $('updateConfirmText').addEventListener('input', (event) => {
-    $('saveRecordButton').disabled = state.editingRecordId
+    $('saveRecordButton').disabled = (state.editingRecordId || state.preVoterlistEditingId)
       ? event.currentTarget.value !== 'UPDATE'
       : false;
   });
@@ -3278,6 +3670,35 @@ async function initializeApp() {
     const record = state.records.find((item) => item._id === $('recordDetailsDialog').dataset.recordId);
     if (record) beginRecordEdit(record);
   });
+  $('preVoterlistBody').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-pre-voterlist-action]');
+    if (button) {
+      const record = findPreVoterlistRecord(button.dataset.recordId);
+      if (!record) return;
+      if (button.dataset.preVoterlistAction === 'entry') beginPreVoterlistEntry(record);
+      return;
+    }
+    const row = event.target.closest('tr[data-record-id]');
+    if (!row) return;
+    const record = findPreVoterlistRecord(row.dataset.recordId);
+    if (record) openPreVoterlistDetails(record);
+  });
+  $('preVoterlistBody').addEventListener('keydown', (event) => {
+    if (!['Enter', ' '].includes(event.key) || event.target.closest('[data-pre-voterlist-action]')) return;
+    const row = event.target.closest('tr[data-record-id]');
+    if (!row) return;
+    event.preventDefault();
+    const record = findPreVoterlistRecord(row.dataset.recordId);
+    if (record) openPreVoterlistDetails(record);
+  });
+  $('preVoterlistEntryButton').addEventListener('click', () => {
+    const record = findPreVoterlistRecord($('preVoterlistDetailsDialog').dataset.recordId);
+    if (record) beginPreVoterlistEntry(record);
+  });
+  $('closePreVoterlistDetailsButton').addEventListener('click', () => $('preVoterlistDetailsDialog').close());
+  $('preVoterlistDetailsDialog').addEventListener('click', (event) => {
+    if (event.target === $('preVoterlistDetailsDialog')) $('preVoterlistDetailsDialog').close();
+  });
   $('recordDetailsDialog').addEventListener('click', (event) => {
     if (event.target === $('recordDetailsDialog')) $('recordDetailsDialog').close();
   });
@@ -3298,6 +3719,26 @@ async function initializeApp() {
     if (event.target === $('retrySettingsDialog')) $('retrySettingsDialog').close();
   });
   $('recordsSearch').addEventListener('input', renderRecords);
+  $('preVoterlistSearch').addEventListener('input', renderPreVoterlist);
+  $('preVoterlistDateFilter').addEventListener('input', (event) => {
+    formatIsoDateInput(event.currentTarget);
+    renderPreVoterlist();
+  });
+  $('preVoterlistDateFilter').addEventListener('change', (event) => {
+    const date = event.currentTarget.value.trim();
+    if (date && !isValidBsDate(date)) {
+      showToast('Enter a valid Nepali date (BS) as YYYY-MM-DD.', true);
+    }
+  });
+  $('openPreVoterlistDatePicker').addEventListener('click', openPreVoterlistDatePicker);
+  $('preVoterlistSort').addEventListener('change', renderPreVoterlist);
+  $('preVoterlistStatusFilters').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-status]');
+    if (!button) return;
+    state.preVoterlistStatusFilter = button.dataset.status;
+    renderPreVoterlist();
+  });
+  $('syncPreVoterlistButton').addEventListener('click', () => void loadPreVoterlist({ force: true }));
   $('deleteRecordForm').addEventListener('submit', handleDeleteRecord);
   $('cancelDeleteRecordButton').addEventListener('click', () => $('deleteRecordDialog').close());
   $('deleteRecordDialog').addEventListener('close', () => {
@@ -3604,6 +4045,7 @@ async function initializeApp() {
       setScreen('appScreen');
       await syncWorkspaceSettings();
       loadCachedRecords();
+      loadCachedPreVoterlist();
       await loadRecords({ force: true });
     } else {
       setScreen('loginScreen');
