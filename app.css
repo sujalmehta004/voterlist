@@ -130,6 +130,9 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
   background: #fff;
   border-color: var(--line);
 }
+.record-alert-toolbar { color: #8d3f3a; background: #fff7f6; border-color: #efcfcb; }
+.record-alert-toolbar:hover, .record-alert-toolbar:focus-visible { color: #742d28; background: #ffefed; border-color: #e6b9b4; }
+.record-alert-toolbar svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .print-tool-action:hover, .print-tool-action:focus-visible,
 .delete-multiple-toolbar-button:hover, .delete-multiple-toolbar-button:focus-visible,
 .clear-filters:hover, .clear-filters:focus-visible,
@@ -184,6 +187,11 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 }
 .print-record-action { min-width: 76px; gap: 6px; white-space: nowrap; }
 .print-record-action svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.record-alert-action { min-width: 84px; gap: 5px; color: #87423d; white-space: nowrap; }
+.record-alert-action svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.record-alert-action:hover, .record-alert-action:focus-visible { border-color: #e6b9b4; background: #fff1ef; }
+.record-modal-alert { color: #7d3b36; }
+.record-modal-alert strong { padding: 8px 10px; border: 1px solid #f0d1cd; border-radius: 8px; background: #fff6f5; white-space: pre-wrap; }
 .delete-record-dialog { width: min(480px, calc(100% - 32px)); }
 .delete-record-dialog .settings-form h2 { margin: 0; }
 .delete-record-dialog .settings-form > p { margin-bottom: 0; }
@@ -578,6 +586,9 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
 .verify-status-message { display: grid; gap: 6px; margin-top: 16px; padding: 16px; border: 1px solid #dce6e8; border-radius: 12px; color: #31494b; background: #f5f8f8; line-height: 1.6; }
 .verify-status-message strong { font-size: 15px; font-weight: 450; }
 .verify-status-message span { color: #526771; font-size: 13px; }
+.verify-alert-notice { margin: 0 0 20px; padding: 13px 15px; border: 1px solid #f0ceca; border-radius: 11px; background: #fff6f5; color: #7e403b; }
+.verify-alert-notice strong { display: block; margin-bottom: 5px; font-size: 12px; font-weight: 600; }
+.verify-alert-notice p { margin: 0; color: #754944; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .verify-status-not-online { border-color: #e3d2ce; color: #784a42; background: #fff5f2; }
 .verify-status-pending { border-color: #efdda8; color: #75571c; background: #fff9e8; }
 .verify-status-done { border-color: #b8dfc4; color: #225f3c; background: #eff9f1; }
@@ -682,6 +693,17 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
 .bulk-date-filter.active { border-color: #6faaa3; background: #eaf6f3; color: #175d56; }
 .multiple-print-dialog .dialog-actions { flex: 0 0 auto; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .multiple-print-dialog .bulk-record-search-label { flex: 0 0 auto; margin: 10px 0 6px; }
+.record-alert-bulk-selection { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
+.record-alert-filter-controls { display: grid; flex: 0 0 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; align-items: end; }
+.record-alert-filter-controls .field { min-width: 0; margin: 0; }
+.record-alert-current-filter { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; color: #526771; font-size: 12px; }
+.record-alert-current-filter input { width: auto; margin: 0; accent-color: var(--teal); }
+.record-alert-selection-toolbar { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 8px; margin: 9px 0; }
+.record-alert-selection-toolbar .multiple-print-select-all { min-height: 34px; }
+.record-alert-dialog > label { flex: 0 0 auto; margin-top: 14px; }
+.record-alert-dialog textarea { width: 100%; min-height: 92px; flex: 0 0 auto; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); font: inherit; font-size: 13px; resize: vertical; }
+.record-alert-dialog > .muted { flex: 0 0 auto; margin: 7px 0 0; }
+.record-alert-dialog .dialog-actions { flex: 0 0 auto; }
 .settings-dialog { max-height: min(90vh, 700px); overflow-y: auto; }
 .settings-form { display: grid; gap: 14px; }
 .settings-form .message { margin: 0; }
@@ -841,6 +863,8 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
   .batch-group-retry { align-self: flex-start; margin: 0 0 4px; }
   .batch-dialog .dialog-actions { margin-top: 10px; }
   .multiple-print-dialog { width: 90vw; max-width: 90vw; height: 90vh; height: 90dvh; max-height: 90dvh; padding: 18px 12px; }
+  .record-alert-filter-controls { grid-template-columns: 1fr; }
+  .record-alert-current-filter { grid-column: auto; }
   .multiple-print-toolbar { align-items: flex-start; flex-direction: column; }
 }
 
@@ -882,7 +906,7 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
   .print-field { min-width: 0; padding: 1mm 1.4mm; border: .2mm solid #d9e1e0; border-radius: 1mm; overflow-wrap: anywhere; }
   .print-field span { display: block; margin-bottom: .3mm; color: #50626b; font-size: 5pt; text-transform: uppercase; }
   .print-field strong { font-size: 6.5pt; font-weight: 450; }
-  .print-note { display: grid; gap: .3mm; margin: 1.5mm 0; padding-left: 4mm; color: #4d5d61; font-size: 5.8pt; line-height: 1.3; }
+  .print-note { display: grid; gap: .3mm; margin: 1.5mm 0; padding-left: 4mm; color: #4d5d61; font-size: 7pt; line-height: 1.35; }
   .print-footer { display: flex; flex-direction: column; justify-content: center; align-items: flex-end; gap: 1mm; margin: 0; padding: 1.5mm 2mm; border-radius: 1mm; background: transparent; color: #173d3a; text-align: right; }
   .print-footer > strong { color: #173d3a; font-size: 8pt; letter-spacing: .03em; }
   .print-contacts { display: flex; align-items: center; gap: 4mm; color: #31494b; font-size: 7pt; font-weight: 450; white-space: nowrap; }

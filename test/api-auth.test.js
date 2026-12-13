@@ -108,6 +108,12 @@ test('active sessions renew and password version changes revoke existing tokens'
 test('management APIs reject requests without an admin session', async () => {
   const request = { method: 'POST', url: '/api/check-status', headers: {}, body: {} };
   assert.equal((await invoke(recordsApi, { ...request, method: 'GET', url: '/api/records' })).statusCode, 401);
+  assert.equal((await invoke(recordsApi, {
+    ...request,
+    method: 'PATCH',
+    url: '/api/records',
+    body: { recordId: '507f1f77bcf86cd799439011', alertMessage: 'Alert' },
+  })).statusCode, 401);
   assert.equal((await invoke(preVoterlistApi, { ...request, method: 'GET', url: '/api/pre-voterlist' })).statusCode, 401);
   assert.equal((await invoke(importRecordsApi, { ...request, method: 'POST', url: '/api/import-records' })).statusCode, 401);
   assert.equal((await invoke(checkStatusApi, request)).statusCode, 401);
@@ -206,6 +212,10 @@ test('pre-voterlist edit creates the normal record and appends the legacy NIN hi
     assert.equal(sourceRecord.status, 'nin_updated');
     assert.ok(Number.isFinite(Date.parse(sourceRecord.updatedAt)));
     assert.equal(sourceRecord.updatedDevice, 'Voterlist System device');
+    assert.equal(sourceRecord.qrRedirectUrl, `https://voterlist.sujalmehta.com.np/verify/${savedRecords[0].qrToken}`);
+    assert.equal(sourceRecord.VoterlistServerRegisteredStatus, 'done');
+    assert.equal(response.body.preVoterlistRecord.qrRedirectUrl, sourceRecord.qrRedirectUrl);
+    assert.equal(response.body.preVoterlistRecord.VoterlistServerRegisteredStatus, 'done');
     assert.equal(sourceRecord.updates.length, 2);
     assert.equal(sourceRecord.updates[1].action, 'Entered NID / NIN');
     assert.match(sourceRecord.updates[1].changedFields[0], /^NID \/ NIN: — → 123-456-789-0$/);
@@ -412,6 +422,65 @@ test('record deletion removes selected records and their history after password 
   }
 });
 
+test('record alerts can be applied to multiple selected records and cleared', async () => {
+  process.env.VOTERLIST_SESSION_SECRET = 'test-secret-value-that-is-at-least-thirty-two-characters';
+  const cookieResponse = mockResponse();
+  setSessionCookie(cookieResponse, createSession());
+  const recordIds = [
+    '507f1f77bcf86cd799439011',
+    '507f1f77bcf86cd799439012',
+  ];
+  const originalCountDocuments = VoterlistData.countDocuments;
+  const originalUpdateMany = VoterlistData.updateMany;
+  let updatedFilter;
+  let updatedValues;
+  VoterlistData.countDocuments = async ({ _id }) => _id.$in.length;
+  VoterlistData.updateMany = async (filter, update) => {
+    updatedFilter = filter;
+    updatedValues = update.$set;
+    return { matchedCount: recordIds.length, modifiedCount: recordIds.length };
+  };
+
+  try {
+    const oversized = await withSessionDatabase(() => invoke(recordsApi, {
+      method: 'PATCH',
+      url: '/api/records',
+      headers: { cookie: cookieResponse.headers['Set-Cookie'].split(';')[0] },
+      body: { recordIds, alertMessage: 'x'.repeat(1001) },
+    }));
+    assert.equal(oversized.statusCode, 400);
+    assert.match(oversized.body.error, /1,000 characters or fewer/i);
+
+    const response = await withSessionDatabase(() => invoke(recordsApi, {
+      method: 'PATCH',
+      url: '/api/records',
+      headers: { cookie: cookieResponse.headers['Set-Cookie'].split(';')[0] },
+      body: { recordIds: [...recordIds, recordIds[0]], alertMessage: 'Please contact our office.' },
+    }));
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.body, {
+      updated: true,
+      recordIds,
+      alertMessage: 'Please contact our office.',
+    });
+    assert.deepEqual(updatedFilter._id.$in, recordIds);
+    assert.deepEqual(updatedValues, { alertMessage: 'Please contact our office.' });
+
+    const cleared = await withSessionDatabase(() => invoke(recordsApi, {
+      method: 'PATCH',
+      url: '/api/records',
+      headers: { cookie: cookieResponse.headers['Set-Cookie'].split(';')[0] },
+      body: { recordIds, alertMessage: '' },
+    }));
+    assert.equal(cleared.statusCode, 200);
+    assert.equal(cleared.body.alertMessage, '');
+    assert.deepEqual(updatedValues, { alertMessage: '' });
+  } finally {
+    VoterlistData.countDocuments = originalCountDocuments;
+    VoterlistData.updateMany = originalUpdateMany;
+  }
+});
+
 test('record import adds new NINs, updates changed records with history, and skips file duplicates', async () => {
   process.env.VOTERLIST_SESSION_SECRET = 'test-secret-value-that-is-at-least-thirty-two-characters';
   const cookieResponse = mockResponse();
@@ -431,6 +500,7 @@ test('record import adds new NINs, updates changed records with history, and ski
     mobile: '9800000000',
     status: 'DONE',
     notes: '',
+    alertMessage: 'Keep existing alert',
     abedanNumber: '',
     voterListNumber: '',
     qrToken: '9'.repeat(32),
@@ -548,6 +618,7 @@ test('record import adds new NINs, updates changed records with history, and ski
     assert.equal(insertedRecords[0].nin, '234-567-890-1');
     assert.equal(insertedRecords[0].fullName, 'NEW NAME');
     assert.equal(currentRecord.fullName, 'EXISTING NAME');
+    assert.equal(currentRecord.alertMessage, 'Keep existing alert');
     assert.equal(unchangedRecord.fullName, 'SAME NAME');
     assert.equal(savedUpdate.recordId, 'existing-record-id');
     assert.deepEqual(savedUpdate.changes, [
@@ -849,6 +920,32 @@ test('invalid public verification codes do not query MongoDB', async () => {
     headers: { host: 'localhost' },
   });
   assert.equal(response.statusCode, 404);
+});
+
+test('public QR verification returns the record alert message', async () => {
+  const code = 'a'.repeat(32);
+  const record = { qrToken: code, alertMessage: 'Please contact our office.' };
+  const originalFindOne = VoterlistData.findOne;
+  let selectedFields = '';
+  VoterlistData.findOne = () => ({
+    select(fields) {
+      selectedFields = fields;
+      return this;
+    },
+    async lean() { return record; },
+  });
+  try {
+    const response = await withSessionDatabase(() => invoke(publicRecordApi, {
+      method: 'GET',
+      url: `/api/public-record?code=${code}`,
+      headers: { host: 'localhost' },
+    }));
+    assert.equal(response.statusCode, 200);
+    assert.match(selectedFields, /\balertMessage\b/);
+    assert.equal(response.body.record.alertMessage, record.alertMessage);
+  } finally {
+    VoterlistData.findOne = originalFindOne;
+  }
 });
 
 test('verification app manifest launches only the scanned QR record', async () => {

@@ -12,6 +12,7 @@ const {
   isValidIsoDate,
 } = require('../lib/records');
 const {
+  createVoterlistRegistrationFields,
   createNinHistoryEntry,
   createStatusHistoryEntry,
   toPreVoterlistRecord,
@@ -125,6 +126,8 @@ module.exports = async function preVoterlist(req, res) {
           citizenshipNo: 1,
           ninNumber: 1,
           status: 1,
+          qrRedirectUrl: 1,
+          VoterlistServerRegisteredStatus: 1,
           dob: 1,
           dobLoc: 1,
           mobilePhone: 1,
@@ -169,6 +172,7 @@ module.exports = async function preVoterlist(req, res) {
         $set: {
           updatedAt: now,
           updatedDevice: UPDATED_DEVICE_NAME,
+          ...createVoterlistRegistrationFields(mainRecord.record.qrToken),
           ...(sourceChanged ? { ninNumber: values.nin, status: 'nin_updated' } : {}),
         },
       };

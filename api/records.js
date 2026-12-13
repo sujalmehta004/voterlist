@@ -87,6 +87,38 @@ module.exports = async function records(req, res) {
       }
       return sendJson(res, 200, { deleted: true, recordIds });
     }
+    if (req.method === 'PATCH') {
+      const body = await readJsonBody(req, { maxBytes: 256_000 });
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return sendJson(res, 400, { error: 'Enter valid alert details.' });
+      }
+      const recordIds = Array.isArray(body.recordIds)
+        ? [...new Set(body.recordIds.map((recordId) => String(recordId || '').trim()))]
+        : body.recordId ? [String(body.recordId).trim()] : [];
+      if (!recordIds.length || recordIds.some((recordId) => !mongoose.isValidObjectId(recordId))) {
+        return sendJson(res, 400, { error: 'Select valid records to update.' });
+      }
+      if (typeof body.alertMessage !== 'string') {
+        return sendJson(res, 400, { error: 'Enter an alert message or leave it empty to clear the alert.' });
+      }
+      const alertMessage = body.alertMessage.trim();
+      if (alertMessage.length > 1000) {
+        return sendJson(res, 400, { error: 'Alert messages must be 1,000 characters or fewer.' });
+      }
+      const existingCount = await VoterlistData.countDocuments({ _id: { $in: recordIds } });
+      if (existingCount !== recordIds.length) {
+        return sendJson(res, 404, { error: 'One or more selected records no longer exist. Refresh the records and try again.' });
+      }
+      const result = await VoterlistData.updateMany(
+        { _id: { $in: recordIds } },
+        { $set: { alertMessage } },
+        { runValidators: true },
+      );
+      if (result.matchedCount !== recordIds.length) {
+        return sendJson(res, 409, { error: 'Some selected records changed while saving alerts. Refresh and try again.' });
+      }
+      return sendJson(res, 200, { updated: true, recordIds, alertMessage });
+    }
     if (!['POST', 'PUT'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed.' });
 
     const body = await readJsonBody(req);
@@ -197,6 +229,7 @@ module.exports = async function records(req, res) {
     }
     return sendJson(res, 201, { record });
   } catch (error) {
+    if (error.statusCode) return sendJson(res, error.statusCode, { error: error.message });
     if (error.code === 11000) {
       if (error.keyPattern?.nin || error.keyValue?.nin) {
         return sendJson(res, 409, { error: 'This NID / NIN number is already registered.' });

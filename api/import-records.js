@@ -17,6 +17,7 @@ const COMPARISON_FIELDS = [
   'abedanNumber',
   'voterListNumber',
   'notes',
+  'alertMessage',
   'qrToken',
   'createdAt',
   'updatedAt',
@@ -30,11 +31,13 @@ const IMPORTABLE_FIELDS = [
   'notes',
   'abedanNumber',
   'voterListNumber',
+  'alertMessage',
 ];
 
 function compareImportRecord(existing, imported) {
   const changes = IMPORTABLE_FIELDS
-    .filter((field) => String(existing[field] ?? '') !== String(imported[field] ?? ''))
+    .filter((field) => (field !== 'alertMessage' || Object.hasOwn(imported, field))
+      && String(existing[field] ?? '') !== String(imported[field] ?? ''))
     .map((field) => ({
       field,
       before: existing[field] ?? '',
@@ -191,7 +194,8 @@ module.exports = async function importRecords(req, res) {
           throw importError('A matching record changed while importing. Refresh the preview and try again.', 409);
         }
         const changes = IMPORTABLE_FIELDS
-          .filter((field) => String(record[field] ?? '') !== String(importedRecord[field] ?? ''))
+          .filter((field) => (field !== 'alertMessage' || Object.hasOwn(importedRecord, field))
+            && String(record[field] ?? '') !== String(importedRecord[field] ?? ''))
           .map((field) => ({
             field,
             before: record[field] ?? '',
@@ -201,7 +205,7 @@ module.exports = async function importRecords(req, res) {
           unchanged += 1;
           continue;
         }
-        for (const field of IMPORTABLE_FIELDS) record[field] = importedRecord[field];
+        for (const { field, after } of changes) record[field] = after;
         await record.save({ session });
         await voterlistHistory.saveRecordUpdate(record._id, changes, { session });
         updated += 1;

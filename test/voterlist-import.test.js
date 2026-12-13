@@ -42,6 +42,19 @@ test('prepares a valid Voterlist backup while discarding unrelated export fields
   assert.equal(Object.hasOwn(record, 'uniqueSearchResponses'), false);
 });
 
+test('preserves optional alert messages in backups without requiring them in older backups', () => {
+  const [recordWithAlert] = prepareVoterlistImport(validBackup([validRecord({
+    alertMessage: 'Please contact our office.',
+  })]));
+  const [legacyRecord] = prepareVoterlistImport(validBackup());
+  assert.equal(recordWithAlert.alertMessage, 'Please contact our office.');
+  assert.equal(Object.hasOwn(legacyRecord, 'alertMessage'), false);
+  assert.throws(
+    () => prepareVoterlistImport(validBackup([validRecord({ alertMessage: 'x'.repeat(1001) })])),
+    /alert message exceeds 1,000 characters/i,
+  );
+});
+
 test('rejects backups with mismatched record counts or duplicate NINs', () => {
   assert.throws(
     () => prepareVoterlistImport({ ...validBackup(), recordCount: 3 }),

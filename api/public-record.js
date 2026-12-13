@@ -12,7 +12,7 @@ module.exports = async function publicRecord(req, res) {
 
     await connectToDatabase();
     const record = await VoterlistData.findOne({ qrToken: code })
-      .select('nin dobAd dobBs fullName mobile status notes abedanNumber voterListNumber createdAt')
+      .select('nin dobAd dobBs fullName mobile status notes alertMessage abedanNumber voterListNumber createdAt')
       .lean();
     if (!record) return sendJson(res, 404, { error: 'Verification record not found.' });
     return sendJson(res, 200, { record });

@@ -254,6 +254,9 @@
                 <button id="deleteMultipleButton" class="button toolbar-icon-only delete-multiple-toolbar-button" type="button" aria-label="Delete multiple records" title="Delete multiple records">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M5 7l1 14h12l1-14M9 7V4h6v3"/></svg>
                 </button>
+                <button id="manageRecordAlertsButton" class="button toolbar-icon-only record-alert-toolbar" type="button" aria-label="Set alerts for multiple records" title="Set alerts for multiple records">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+                </button>
                 <button id="checkAllButton" class="button check-all-action toolbar-icon-only" type="button" aria-label="Check all incomplete records" title="Check all incomplete records">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.9 9a7 7 0 0 1 12-2L20 12M4 17v-5h5m10.1 3a7 7 0 0 1-12 2L4 12"/></svg>
                 </button>
@@ -425,6 +428,52 @@
     <div class="dialog-actions">
       <button id="cancelMultipleDeleteButton" class="button subtle" type="button">Cancel</button>
       <button id="confirmMultipleDeleteButton" class="button delete-record-action" type="button" disabled>Delete selected</button>
+    </div>
+  </dialog>
+
+  <dialog id="recordAlertDialog" class="check-dialog multiple-print-dialog record-alert-dialog">
+    <form method="dialog" class="dialog-close-form">
+      <button class="dialog-close" type="submit" aria-label="Close">×</button>
+    </form>
+    <p class="eyebrow">VOTER RECORD ALERT</p>
+    <h2 id="recordAlertTitle">Set a voter alert</h2>
+    <p id="recordAlertDescription" class="muted small-text"></p>
+    <section id="recordAlertBulkSelection" class="record-alert-bulk-selection hidden">
+      <label class="bulk-record-search-label" for="recordAlertSearch">Find records to select</label>
+      <input id="recordAlertSearch" class="bulk-record-search" type="search" placeholder="Search by name, NIN, mobile, or number" />
+      <div class="record-alert-filter-controls">
+        <div class="field">
+          <label for="recordAlertStatusFilter">Status</label>
+          <select id="recordAlertStatusFilter">
+            <option value="ALL">All statuses</option>
+            <option value="NOT ONLINE">Not online</option>
+            <option value="PENDING">Pending</option>
+            <option value="DONE">Done</option>
+            <option value="IN PROGRESS">In progress</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="recordAlertFromDate">Registered from</label>
+          <input id="recordAlertFromDate" type="date" />
+        </div>
+        <label class="record-alert-current-filter">
+          <input id="recordAlertUseTableFilters" type="checkbox" checked />
+          <span>Apply current Records &amp; Status filters</span>
+        </label>
+      </div>
+      <div class="record-alert-selection-toolbar">
+        <button id="selectAllAlertRecords" class="multiple-print-select-all" type="button" aria-pressed="false">Select all filtered records</button>
+        <span id="selectedAlertRecordCount" class="muted small-text">0 selected</span>
+      </div>
+      <div id="recordAlertOptions" class="multiple-print-records"></div>
+      <p id="recordAlertNoMatches" class="multiple-print-empty hidden">No records match these filters.</p>
+    </section>
+    <label for="recordAlertMessage">Alert message</label>
+    <textarea id="recordAlertMessage" rows="4" maxlength="1000" placeholder="Enter the message shown at the top of the selected QR verification page"></textarea>
+    <p class="muted small-text">The alert appears at the top of the public QR page. Leave it empty to clear the alert.</p>
+    <div class="dialog-actions">
+      <button id="cancelRecordAlertButton" class="button subtle" type="button">Cancel</button>
+      <button id="saveRecordAlertsButton" class="button primary" type="button">Save alert</button>
     </div>
   </dialog>
 

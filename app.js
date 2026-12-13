@@ -1540,6 +1540,7 @@ function renderRecordDetails(record) {
       <div><span>Registered</span><strong>${escapeHtml(registered)}</strong></div>
       <div><span>Last updated</span><strong>${escapeHtml(updated)}</strong></div>
       <div class="record-modal-wide"><span>Notes</span><strong>${escapeHtml(record.notes || '—')}</strong></div>
+      ${record.alertMessage ? `<div class="record-modal-wide record-modal-alert"><span>QR page alert</span><strong>${escapeHtml(record.alertMessage)}</strong></div>` : ''}
     </div>`;
   $('recordDetailsDialog').dataset.recordId = record._id;
   $('recordUpdatesDialog').dataset.recordId = record._id;
@@ -1868,6 +1869,7 @@ function renderRecords() {
           <button class="button primary tiny check-record-action${state.activeStatusChecks.has(record._id) ? ' is-checking' : ''}${state.individualCheckResults.some((item) => item.record?._id === record._id && !item.pending) ? ' is-checked' : ''}" type="button" data-check="${escapeHtml(record._id)}" aria-label="${state.activeStatusChecks.has(record._id) ? 'View running check for' : state.individualCheckResults.some((item) => item.record?._id === record._id && !item.pending) ? 'Show status check results for' : 'Check status for'} ${escapeHtml(record.fullName)}" title="${state.activeStatusChecks.has(record._id) ? 'Show running checks' : state.individualCheckResults.some((item) => item.record?._id === record._id && !item.pending) ? 'Show check results' : 'Check status'}" ${state.activeStatusChecks.has(record._id) ? 'aria-busy="true"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${state.individualCheckResults.some((item) => item.record?._id === record._id && !item.pending) ? '<path d="m5 12 4 4L19 6"/>' : '<path d="M20 7v5h-5M4.9 9a7 7 0 0 1 12-2L20 12M4 17v-5h5m10.1 3a7 7 0 0 1-12 2L4 12"/>'}</svg><span>${state.activeStatusChecks.has(record._id) ? 'Checking…' : state.individualCheckResults.some((item) => item.record?._id === record._id && !item.pending) ? 'Checked' : 'Check'}</span></button>
           <button class="button subtle tiny print-record-action" type="button" data-print="${escapeHtml(record._id)}" aria-label="Print A4 sheet for ${escapeHtml(record.fullName)}" title="Print A4"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v7H7z"/><path d="M17 11h.01"/></svg><span>Print</span></button>
           <button class="button tiny delete-record-action${state.workspaceSettings.hideRecordDeleteButton ? ' hidden' : ''}" type="button" data-delete="${escapeHtml(record._id)}" aria-label="Delete ${escapeHtml(record.fullName)}" title="Delete record">Delete</button>
+          <button class="button subtle tiny record-alert-action" type="button" data-alert="${escapeHtml(record._id)}" aria-label="${record.alertMessage ? 'Edit alert for' : 'Set alert for'} ${escapeHtml(record.fullName)}" title="${record.alertMessage ? 'Edit QR page alert' : 'Set QR page alert'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>${record.alertMessage ? 'Alert set' : 'Alert'}</span></button>
         </td>
       </tr>
     `).join('')
@@ -1933,6 +1935,12 @@ function renderRecords() {
       if (record) openRecordDeleteDialog(record);
     });
   });
+  recordsBody.querySelectorAll('[data-alert]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const record = state.records.find((item) => item._id === button.dataset.alert);
+      if (record) openRecordAlertDialog(record);
+    });
+  });
 }
 
 function openRecordDeleteDialog(record) {
@@ -1987,6 +1995,7 @@ async function loadRecords({ force = false } = {}) {
     state.recordsLoaded = true;
     const cached = cacheRecords();
     renderRecords();
+    if (state.preVoterlistRecords.length) renderPreVoterlist();
     if (!cached) showToast('Records synced, but could not be saved in this browser cache.', true);
     return true;
   } catch (error) {
@@ -1999,11 +2008,28 @@ async function loadRecords({ force = false } = {}) {
   }
 }
 
-function preVoterlistStatus(record) {
+function preVoterlistStatus(record, voterRecordsByNin = null) {
   const status = String(record.status || '').toLowerCase();
-  if (status === 'nin_updated') return 'nin_updated';
+  if (status === 'nin_updated') {
+    const ninDigits = String(record.ninNumber || '').replace(/\D/g, '');
+    const voterRecord = ninDigits
+      ? voterRecordsByNin?.get(ninDigits)
+        || state.records.find((candidate) => String(candidate.nin || '').replace(/\D/g, '') === ninDigits)
+      : null;
+    const qrLinkIsCurrent = voterRecord?.qrToken
+      && record.qrRedirectUrl === verificationUrl(voterRecord);
+    const isRegistered = String(record.VoterlistServerRegisteredStatus || '').toLowerCase() === 'done';
+    return qrLinkIsCurrent && isRegistered ? 'nin_updated' : 'pending_nin';
+  }
   if (status === 'pending_nin') return 'pending_nin';
   return 'other';
+}
+
+function voterRecordsByNin() {
+  return new Map(state.records.map((record) => [
+    String(record.nin || '').replace(/\D/g, ''),
+    record,
+  ]));
 }
 
 function preVoterlistDateCell(value, updatedDevice = '') {
@@ -2045,11 +2071,11 @@ function preVoterlistDobAd(record) {
   }
 }
 
-function visiblePreVoterlistRecords() {
+function visiblePreVoterlistRecords(recordsByNin) {
   const query = $('preVoterlistSearch').value.trim().toLocaleLowerCase();
   const dateBs = $('preVoterlistDateFilter').value;
   const records = state.preVoterlistRecords.filter((record) => {
-    const status = preVoterlistStatus(record);
+    const status = preVoterlistStatus(record, recordsByNin);
     if (state.preVoterlistStatusFilter !== 'all' && status !== state.preVoterlistStatusFilter) return false;
     if (!matchesPreVoterlistDate(record, dateBs)) return false;
     if (!query) return true;
@@ -2073,14 +2099,14 @@ function visiblePreVoterlistRecords() {
   const sort = $('preVoterlistSort').value;
   return records.sort((left, right) => {
     if (sort === 'PENDING_NEWEST') {
-      const statusOrder = Number(preVoterlistStatus(left) !== 'pending_nin')
-        - Number(preVoterlistStatus(right) !== 'pending_nin');
+      const statusOrder = Number(preVoterlistStatus(left, recordsByNin) !== 'pending_nin')
+        - Number(preVoterlistStatus(right, recordsByNin) !== 'pending_nin');
       if (statusOrder) return statusOrder;
       return timestamp(right) - timestamp(left);
     }
     if (sort === 'NIN_UPDATED') {
-      const statusOrder = Number(preVoterlistStatus(left) !== 'nin_updated')
-        - Number(preVoterlistStatus(right) !== 'nin_updated');
+      const statusOrder = Number(preVoterlistStatus(left, recordsByNin) !== 'nin_updated')
+        - Number(preVoterlistStatus(right, recordsByNin) !== 'nin_updated');
       if (statusOrder) return statusOrder;
       return timestamp(right) - timestamp(left);
     }
@@ -2091,9 +2117,10 @@ function visiblePreVoterlistRecords() {
 }
 
 function renderPreVoterlist() {
+  const recordsByNin = voterRecordsByNin();
   const allCount = state.preVoterlistRecords.length;
-  const pendingCount = state.preVoterlistRecords.filter((record) => preVoterlistStatus(record) === 'pending_nin').length;
-  const updatedCount = state.preVoterlistRecords.filter((record) => preVoterlistStatus(record) === 'nin_updated').length;
+  const pendingCount = state.preVoterlistRecords.filter((record) => preVoterlistStatus(record, recordsByNin) === 'pending_nin').length;
+  const updatedCount = state.preVoterlistRecords.filter((record) => preVoterlistStatus(record, recordsByNin) === 'nin_updated').length;
   $('preVoterlistCount').textContent = String(allCount);
   $('preVoterlistStatusFilters').innerHTML = [
     { status: 'all', label: 'All', count: allCount },
@@ -2105,7 +2132,7 @@ function renderPreVoterlist() {
     </button>
   `).join('');
 
-  const records = visiblePreVoterlistRecords();
+  const records = visiblePreVoterlistRecords(recordsByNin);
   $('preVoterlistFilteredCount').textContent = String(records.length);
   $('preVoterlistBody').innerHTML = records.length
     ? records.map((record) => {
@@ -2124,7 +2151,7 @@ function renderPreVoterlist() {
           </td>
           <td>
             <span class="pre-voterlist-status ${isUpdated ? 'updated' : 'pending'}">${statusLabel}</span>
-            ${isUpdated ? `<span class="pre-voterlist-nin-value">${escapeHtml(formatNin(record.ninNumber) || record.ninNumber)}</span>` : ''}
+            ${record.ninNumber ? `<span class="pre-voterlist-nin-value">${escapeHtml(formatNin(record.ninNumber) || record.ninNumber)}</span>` : ''}
           </td>
           <td>
             <div class="pre-voterlist-dob-mobile">
@@ -3015,6 +3042,120 @@ function openMultipleDeleteDialog() {
   $('multipleDeleteDialog').showModal();
 }
 
+function updateRecordAlertSelection() {
+  const rows = [...$('recordAlertOptions').querySelectorAll('[data-alert-select]')];
+  const selectedCount = rows.filter((row) => row.getAttribute('aria-pressed') === 'true').length;
+  const hiddenSelectedCount = rows.filter((row) => row.hidden && row.getAttribute('aria-pressed') === 'true').length;
+  const visible = rows.filter((row) => !row.hidden);
+  const allVisibleSelected = visible.length > 0
+    && visible.every((row) => row.getAttribute('aria-pressed') === 'true');
+  $('selectedAlertRecordCount').textContent = hiddenSelectedCount
+    ? `${selectedCount} selected (${hiddenSelectedCount} hidden by filters)`
+    : `${selectedCount} selected`;
+  $('selectAllAlertRecords').setAttribute('aria-pressed', String(allVisibleSelected));
+  $('selectAllAlertRecords').disabled = visible.length === 0;
+  $('recordAlertNoMatches').classList.toggle('hidden', visible.length > 0);
+  $('saveRecordAlertsButton').disabled = $('recordAlertDialog').dataset.mode === 'bulk' && selectedCount === 0;
+}
+
+function filterRecordAlertOptions(query) {
+  const recordsById = new Map(state.records.map((record) => [record._id, record]));
+  const tableFilterIds = $('recordAlertUseTableFilters').checked
+    ? new Set(visibleRecords().map((record) => record._id))
+    : null;
+  const statusFilter = $('recordAlertStatusFilter').value;
+  const fromDate = $('recordAlertFromDate').value;
+  $('recordAlertOptions').querySelectorAll('.multiple-print-row').forEach((row) => {
+    const record = recordsById.get(row.dataset.recordId);
+    if (!record) {
+      row.hidden = true;
+      return;
+    }
+    const matchesStatus = statusFilter === 'ALL'
+      || (statusFilter === 'IN PROGRESS'
+        ? isInProgressRecord(record)
+        : recordStatus(record) === statusFilter);
+    const registeredDate = record.createdAt ? new Date(record.createdAt) : null;
+    const matchesFromDate = !fromDate || (
+      registeredDate
+      && !Number.isNaN(registeredDate.getTime())
+      && localDateKey(registeredDate) >= fromDate
+    );
+    row.hidden = !matchesStatus
+      || !matchesFromDate
+      || !matchesRecordSearch(record, query)
+      || (tableFilterIds && !tableFilterIds.has(record._id));
+  });
+}
+
+function openRecordAlertDialog(record = null) {
+  const dialog = $('recordAlertDialog');
+  const bulkSelection = $('recordAlertBulkSelection');
+  const isBulk = !record;
+  dialog.dataset.mode = isBulk ? 'bulk' : 'single';
+  delete dialog.dataset.recordId;
+  bulkSelection.classList.toggle('hidden', !isBulk);
+
+  if (record) {
+    dialog.dataset.recordId = record._id;
+    $('recordAlertTitle').textContent = `Alert for ${record.fullName}`;
+    $('recordAlertDescription').textContent = 'This message appears at the top of this record’s public QR verification page.';
+    $('recordAlertMessage').value = record.alertMessage || '';
+    $('saveRecordAlertsButton').textContent = record.alertMessage ? 'Update alert' : 'Set alert';
+  } else {
+    $('recordAlertTitle').textContent = 'Set alert for multiple records';
+    $('recordAlertDescription').textContent = 'Filter by status, registration date, or current table filters. Only matching records are shown.';
+    $('recordAlertMessage').value = '';
+    $('saveRecordAlertsButton').textContent = 'Apply alert';
+    renderBulkRecordOptions($('recordAlertOptions'), state.records, 'data-alert-select');
+    $('recordAlertSearch').value = '';
+    $('recordAlertStatusFilter').value = 'ALL';
+    $('recordAlertFromDate').value = '';
+    $('recordAlertUseTableFilters').checked = true;
+    filterRecordAlertOptions('');
+    $('selectAllAlertRecords').setAttribute('aria-pressed', 'false');
+  }
+  updateRecordAlertSelection();
+  dialog.showModal();
+}
+
+async function saveRecordAlerts() {
+  const dialog = $('recordAlertDialog');
+  const isBulk = dialog.dataset.mode === 'bulk';
+  const recordIds = isBulk
+    ? [...$('recordAlertOptions').querySelectorAll('[data-alert-select][aria-pressed="true"]')]
+      .map((row) => row.dataset.alertSelect)
+    : [dialog.dataset.recordId].filter(Boolean);
+  if (!recordIds.length) {
+    showToast('Select at least one record to set an alert.', true);
+    return;
+  }
+
+  const button = $('saveRecordAlertsButton');
+  const alertMessage = $('recordAlertMessage').value;
+  button.disabled = true;
+  try {
+    const result = await apiRequest('/api/records', {
+      method: 'PATCH',
+      body: JSON.stringify({ recordIds, alertMessage }),
+    });
+    const updatedIds = new Set(result.recordIds);
+    state.records = state.records.map((record) => (
+      updatedIds.has(record._id) ? { ...record, alertMessage: result.alertMessage } : record
+    ));
+    cacheRecordsOrNotify();
+    renderRecords();
+    dialog.close();
+    showToast(result.alertMessage
+      ? `${result.recordIds.length} record alert${result.recordIds.length === 1 ? '' : 's'} saved.`
+      : `Alert${result.recordIds.length === 1 ? '' : 's'} cleared from ${result.recordIds.length} record${result.recordIds.length === 1 ? '' : 's'}.`);
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    updateRecordAlertSelection();
+  }
+}
+
 async function deleteSelectedRecords(event) {
   event.preventDefault();
   const recordIds = [...$('multipleDeleteRecords').querySelectorAll('[data-delete-select][aria-pressed="true"]')]
@@ -3234,6 +3375,7 @@ function showVoterlistImportDetails(category) {
       mobile: 'Mobile',
       status: 'Status',
       notes: 'Notes',
+      alertMessage: 'QR page alert',
       abedanNumber: 'Abedan number',
       voterListNumber: 'Voter-list number',
     };
@@ -3346,6 +3488,7 @@ function renderPublicRecord(record) {
       ? 'राष्ट्रिय परिचयपत्र अनलाइन भइसकेको छ। १–२ दिनभित्र मतदाता सूचीसम्बन्धी सन्देश नआएमा कृपया हामीलाई सम्पर्क गर्नुहोस्।'
       : 'राष्ट्रिय परिचयपत्र अनलाइन भएको छैन। अनलाइन भएपछि तपाईंको मोबाइलमा सन्देश प्राप्त हुनेछ।';
   $('verifyContent').innerHTML = `
+    ${record.alertMessage ? `<aside class="verify-alert-notice" role="note"><strong>Important notice</strong><p>${escapeHtml(record.alertMessage)}</p></aside>` : ''}
     <h1>${escapeHtml(record.fullName)}</h1>
     <p>${statusPill(status)}</p>
     <div class="verify-status-message verify-status-${status.toLowerCase().replace(/\s+/g, '-')}" role="status">
@@ -3754,6 +3897,44 @@ async function initializeApp() {
   $('printMultipleButton').addEventListener('click', () => {
     animateToolbarAction($('printMultipleButton'));
     openMultiplePrintDialog();
+  });
+  $('manageRecordAlertsButton').addEventListener('click', () => {
+    animateToolbarAction($('manageRecordAlertsButton'));
+    openRecordAlertDialog();
+  });
+  $('recordAlertSearch').addEventListener('input', (event) => {
+    filterRecordAlertOptions(event.currentTarget.value);
+    updateRecordAlertSelection();
+  });
+  $('recordAlertStatusFilter').addEventListener('change', () => {
+    filterRecordAlertOptions($('recordAlertSearch').value);
+    updateRecordAlertSelection();
+  });
+  $('recordAlertFromDate').addEventListener('change', () => {
+    filterRecordAlertOptions($('recordAlertSearch').value);
+    updateRecordAlertSelection();
+  });
+  $('recordAlertUseTableFilters').addEventListener('change', () => {
+    filterRecordAlertOptions($('recordAlertSearch').value);
+    updateRecordAlertSelection();
+  });
+  $('recordAlertOptions').addEventListener('click', (event) => {
+    const row = event.target.closest('[data-alert-select]');
+    if (!row) return;
+    row.setAttribute('aria-pressed', String(row.getAttribute('aria-pressed') !== 'true'));
+    updateRecordAlertSelection();
+  });
+  $('selectAllAlertRecords').addEventListener('click', (event) => {
+    const shouldSelect = event.currentTarget.getAttribute('aria-pressed') !== 'true';
+    $('recordAlertOptions').querySelectorAll('[data-alert-select]').forEach((row) => {
+      if (!row.hidden) row.setAttribute('aria-pressed', String(shouldSelect));
+    });
+    updateRecordAlertSelection();
+  });
+  $('saveRecordAlertsButton').addEventListener('click', () => void saveRecordAlerts());
+  $('cancelRecordAlertButton').addEventListener('click', () => $('recordAlertDialog').close());
+  $('recordAlertDialog').addEventListener('click', (event) => {
+    if (event.target === $('recordAlertDialog')) $('recordAlertDialog').close();
   });
   $('multiplePrintSearch').addEventListener('input', (event) => {
     filterBulkRecords(

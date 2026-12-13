@@ -1,10 +1,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  createVoterlistRegistrationFields,
   createNinHistoryEntry,
   createStatusHistoryEntry,
   toPreVoterlistRecord,
 } = require('../lib/prevoterlist');
+
+test('pre-voterlist NIN registration stores the voterlist QR URL and registered status', () => {
+  assert.deepEqual(createVoterlistRegistrationFields('token_123'), {
+    qrRedirectUrl: 'https://voterlist.sujalmehta.com.np/verify/token_123',
+    VoterlistServerRegisteredStatus: 'done',
+  });
+});
 
 test('pre-voterlist projection preserves source field names and excludes extended form data', () => {
   const record = toPreVoterlistRecord({
@@ -14,6 +22,8 @@ test('pre-voterlist projection preserves source field names and excludes extende
     applicantNameNp: 'आवेदक',
     ninNumber: '123-456-789-0',
     status: 'nin_updated',
+    qrRedirectUrl: 'https://voterlist.sujalmehta.com.np/verify/token',
+    VoterlistServerRegisteredStatus: 'done',
     updatedDevice: 'Voterlist System device',
     updates: [{ at: '2026-12-05T00:00:00.000Z', action: 'Entered NID / NIN', changedFields: ['NID / NIN'] }],
     formData: { privateAdditionalField: 'not exposed' },
@@ -22,6 +32,8 @@ test('pre-voterlist projection preserves source field names and excludes extende
 
   assert.equal(record.ninNumber, '123-456-789-0');
   assert.equal(record.status, 'nin_updated');
+  assert.equal(record.qrRedirectUrl, 'https://voterlist.sujalmehta.com.np/verify/token');
+  assert.equal(record.VoterlistServerRegisteredStatus, 'done');
   assert.equal(record.updatedDevice, 'Voterlist System device');
   assert.deepEqual(Object.keys(record), [
     '_id',
@@ -31,6 +43,8 @@ test('pre-voterlist projection preserves source field names and excludes extende
     'citizenshipNo',
     'ninNumber',
     'status',
+    'qrRedirectUrl',
+    'VoterlistServerRegisteredStatus',
     'dob',
     'dobLoc',
     'mobilePhone',
