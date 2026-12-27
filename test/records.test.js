@@ -106,6 +106,10 @@ test('keeps successful searches without a number PENDING and failed searches NOT
   assert.equal(statusFromSearch(false, { voterListNumber: '31339269', abedanNumber: '' }), 'DONE');
   assert.equal(statusFromSearch(true, { voterListNumber: '', abedanNumber: 'AB-123456' }), 'DONE');
   assert.equal(statusFromSearch(true, { voterListNumber: '', abedanNumber: '' }, 'no record found.please verify nin, dob, and first name'), 'NOT ONLINE');
+  assert.equal(
+    statusFromSearch(true, { voterListNumber: '', abedanNumber: '' }, 'विवरण फेला परेन। कृपया तपाईंको NIN, जन्म मिति र First Name पुनः जाँच गर्नुहोस्। (No record found. Please verify NIN, DOB, and First Name.)'),
+    'NOT ONLINE',
+  );
   assert.deepEqual(extractVoterIdentifiers({ message: pendingMessage }), { voterListNumber: '', abedanNumber: '' });
   assert.equal(statusFromSearch(true, { voterListNumber: '', abedanNumber: '' }, pendingMessage), 'PENDING');
 });
@@ -113,8 +117,10 @@ test('keeps successful searches without a number PENDING and failed searches NOT
 test('recognizes nested voterlist outages and preserves the existing status', () => {
   const outage = 'NID सर्भरबाट डेटा प्राप्त हुन सकेन। कृपया केही समयपछि पुनः प्रयास गर्नुहोस्।';
   const ninOutage = 'NIN सर्भरबाट डेटा प्राप्त हुन सकेन। कृपया केही समयपछि पुनः प्रयास गर्नुहोस्।';
+  const busyNidServer = 'NID प्रणालीको सर्भर व्यस्त भएको कारणले तपाईंको विवरण प्राप्त गर्न सकिएन। केही समय पश्चात पुनः प्रयास गर्नुहोस् वा नजिकैको प्रदेश/जिल्ला निर्वाचन कार्यालयमा गई आफ्नो नाम दर्ता गर्न सक्नुहुनेछ ।';
   assert.equal(isVoterServerUnavailable(outage), true);
   assert.equal(isVoterServerUnavailable(ninOutage), true);
+  assert.equal(isVoterServerUnavailable(busyNidServer), true);
   assert.equal(isVoterServerUnavailable('No record found'), false);
   const nestedResponse = {
     message: 'The search could not be completed.',
@@ -122,6 +128,7 @@ test('recognizes nested voterlist outages and preserves the existing status', ()
   };
   const outageMessage = findVoterServerUnavailableMessage(nestedResponse);
   assert.equal(outageMessage, ninOutage);
+  assert.equal(findVoterServerUnavailableMessage({ data: { message: busyNidServer } }), busyNidServer);
   assert.equal(
     statusFromSearch(false, { voterListNumber: '', abedanNumber: '' }, outageMessage, { currentStatus: 'DONE' }),
     'DONE',
@@ -133,6 +140,10 @@ test('recognizes nested voterlist outages and preserves the existing status', ()
   assert.equal(
     statusFromSearch(false, { voterListNumber: '', abedanNumber: '' }, outageMessage, { currentStatus: 'PENDING' }),
     'PENDING',
+  );
+  assert.equal(
+    statusFromSearch(false, { voterListNumber: '', abedanNumber: '' }, busyNidServer, { currentStatus: 'DONE' }),
+    'DONE',
   );
 });
 

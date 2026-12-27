@@ -355,7 +355,7 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 .registration-analytics-dialog > .eyebrow, .registration-analytics-dialog > h2, .registration-analytics-dialog > .muted, .registration-analytics-dialog > .dialog-actions { flex: 0 0 auto; }
 .registration-analytics-dialog > .dialog-actions { margin-top: 10px; }
 .registration-analytics-content { display: grid; min-height: 0; flex: 1 1 auto; grid-template-rows: auto minmax(0, 1fr); gap: 12px; margin-top: 12px; overflow: hidden; }
-.registration-analytics-periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.registration-analytics-periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 12px; }
 .registration-analytics-section { min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: #fbfdfd; }
 .registration-analytics-section h3 { margin: 0 0 9px; color: #425969; font-size: 12px; font-weight: 450; }
 .registration-analytics-records { display: flex; min-width: 0; min-height: 0; flex-direction: column; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: #fbfdfd; overflow: hidden; }
@@ -368,7 +368,7 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 .registration-analytics-table thead th { position: sticky; top: 0; z-index: 1; background: #f7fafa; box-shadow: 0 1px 0 #e9eff0; }
 .registration-analytics-table td { background: #fff; }
 .registration-analytics-table .row-actions { white-space: nowrap; }
-.registration-analytics-list { display: grid; gap: 7px; }
+.registration-analytics-list { display: grid; max-height: 27vh; gap: 7px; overflow-y: auto; overscroll-behavior: contain; }
 .registration-analytics-row { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: #526771; font: inherit; text-align: left; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
 .registration-analytics-row span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .registration-analytics-row:hover, .registration-analytics-row:focus-visible { transform: translateY(-1px); border-color: #8bbcb5; outline: none; }
@@ -377,7 +377,7 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 .registration-analytics-row span:last-child { min-width: 24px; color: var(--ink); text-align: right; }
 .registration-analytics-batch-action.is-checking, .analytics-check-action.is-checking { position: relative; padding-right: 34px; animation: check-all-glow 1.6s ease-in-out infinite; }
 .registration-analytics-batch-action.is-checking::after, .analytics-check-action.is-checking::after { position: absolute; top: 50%; right: 11px; width: 13px; height: 13px; margin-top: -8px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; content: ""; animation: check-spin .8s linear infinite; }
-.table-filters { display: grid; grid-template-columns: minmax(200px, 2fr) minmax(190px, 1.2fr) minmax(170px, 1.1fr) minmax(160px, 1fr) auto; align-items: end; gap: 10px; margin: 0 0 14px; }
+.table-filters { display: grid; grid-template-columns: minmax(140px, 1.2fr) minmax(160px, 1.1fr) minmax(150px, 1fr) minmax(150px, .9fr) auto; align-items: end; gap: 10px; margin: 0 0 14px; }
 .table-panel.filters-hidden .table-filters > .field,
 .table-panel.filters-hidden #clearFiltersButton { display: none; }
 .table-panel.filters-hidden .table-filters { display: flex; justify-content: flex-end; margin-bottom: 0; }
@@ -397,6 +397,20 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 .date-filter-trigger-icon { flex: 0 0 auto; margin-left: auto; color: #28776c; font-size: 15px; }
 .date-filter-trigger .filter-count { order: 1; padding: 2px 7px; color: #49606d; font-size: 10px; }
 .date-filter-dialog { width: min(560px, calc(100% - 32px)); padding: 28px; }
+.check-all-options-dialog { width: min(580px, calc(100% - 32px)); }
+.check-all-status-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 18px 0 8px; padding: 13px; border: 1px solid var(--line); border-radius: 10px; }
+.check-all-status-options legend { padding: 0 6px; color: var(--muted); font-size: 12px; }
+.check-all-status-option { display: flex; min-height: 42px; align-items: center; margin: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: #526771; font-size: 13px; cursor: pointer; transition: border-color .15s ease, background .15s ease, color .15s ease, box-shadow .15s ease; }
+.check-all-status-option:hover { border-color: #8bbcb5; background: #f0f8f6; }
+.check-all-status-option.selected { border-color: #65a49b; background: #eaf6f3; color: #175d56; font-weight: 600; box-shadow: 0 0 0 2px rgba(15, 118, 110, .08); }
+.check-all-status-option:focus-within { outline: 2px solid #28776c; outline-offset: 2px; }
+.check-all-date-range { margin-top: 16px; }
+.check-all-date-range .date-filter-option-heading { margin-top: 0; }
+.check-all-date-range-fields { display: flex; align-items: center; gap: 8px; }
+.check-all-date-range-fields .button { flex: 1; min-width: 0; }
+.check-all-date-range-fields #clearCheckAllDateRangeButton { flex: 0 0 auto; }
+.check-all-date-range-fields .button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.check-all-date-range > .small-text { margin: 6px 0 0; }
 .date-filter-dialog > label, .date-filter-option-heading { display: block; margin: 16px 0 8px; color: #49606d; font-size: 12px; }
 .date-filter-dialog input[type="text"] { width: 100%; }
 .date-filter-date-inputs { display: grid; gap: 8px; }
@@ -773,7 +787,7 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
 .password-visibility-toggle[aria-pressed="true"] .eye-slash { display: block; }
 
 @media (max-width: 1200px) {
-  .table-filters { grid-template-columns: minmax(200px, 2fr) minmax(180px, 1.2fr) minmax(170px, 1.1fr) minmax(160px, 1fr) auto; }
+  .table-filters { grid-template-columns: minmax(140px, 1.2fr) minmax(160px, 1.1fr) minmax(150px, 1fr) minmax(150px, .9fr) auto; }
   .pre-voterlist-toolbar { grid-template-columns: 1fr; gap: 0; }
   .pre-voterlist-status-filters { margin-bottom: 10px; }
   .pre-voterlist-filters { grid-template-columns: minmax(200px, 2fr) minmax(170px, 1.2fr) minmax(180px, 1.1fr) auto; }
@@ -844,7 +858,7 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
   .registration-analytics-periods { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
   .registration-analytics-section { padding: 6px; border-radius: 8px; }
   .registration-analytics-section h3 { margin-bottom: 5px; font-size: 9px; line-height: 1.25; }
-  .registration-analytics-list { gap: 3px; }
+  .registration-analytics-list { max-height: 20vh; gap: 3px; }
   .registration-analytics-row { gap: 3px; padding: 5px 4px; border-radius: 6px; font-size: 9px; line-height: 1.2; }
   .registration-analytics-row span:last-child { min-width: 14px; }
   .registration-analytics-records { padding: 7px; }

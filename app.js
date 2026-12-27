@@ -56,6 +56,8 @@ const RECORD_COLUMNS_KEY = 'voterlist-visible-record-columns-v1';
 const WORKSPACE_SETTINGS_KEY = 'voterlist-workspace-settings-v1';
 const RECORDS_TOOLBAR_STATE_KEY = 'voterlist-records-toolbar-state-v1';
 const ALL_BATCH_GROUP_KEY = 'all-records';
+const NID_SERVER_UNAVAILABLE_PATTERN = /NI[DN]\s*(?:सर्भरबाट डेटा प्राप्त हुन सकेन|प्रणालीको सर्भर व्यस्त भएको कारणले)/iu;
+const NO_RECORD_FOUND_PATTERN = /no record found|please verify nin|verify nin, dob|विवरण\s*फेला\s*परेन/iu;
 const RECORD_COLUMNS = [
   { id: 'name', label: 'Name' },
   { id: 'dob', label: 'Date of birth' },
@@ -79,6 +81,14 @@ function escapeHtml(value) {
     '"': '&quot;',
     "'": '&#39;',
   })[character]);
+}
+
+function matchesDateRange(record, fromDate, toDate) {
+  if (!fromDate && !toDate) return true;
+  const recordDate = registrationDateParts(record.createdAt);
+  if (!recordDate) return false;
+  const dateKey = `${recordDate.year}-${String(recordDate.month + 1).padStart(2, '0')}-${String(recordDate.day).padStart(2, '0')}`;
+  return (!fromDate || dateKey >= fromDate) && (!toDate || dateKey <= toDate);
 }
 
 function formatNin(value) {
@@ -485,7 +495,7 @@ function recordStatus(record) {
 
   const message = String(record.lastCheckMessage || '').toLocaleLowerCase();
   if (record.voterListNumber || record.abedanNumber || recordNumber(record).value !== '—') return 'DONE';
-  if (/no record found|please verify nin|verify nin, dob|nin.{0,20}(?:not active|inactive)|निवेदन भेटिएन|रेकर्ड भेटिएन/u.test(message)) {
+  if (/no record found|please verify nin|verify nin, dob|nin.{0,20}(?:not active|inactive)|निवेदन भेटिएन|रेकर्ड भेटिएन|विवरण\s*फेला\s*परेन/u.test(message)) {
     return 'NOT ONLINE';
   }
   if (/search succeeded but no voter-list|marked pending|pending/u.test(message)) return 'PENDING';
@@ -1025,37 +1035,56 @@ function localDateKey(date) {
 }
 
 function registrationAnalyticsPeriods(now) {
-  const days = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + index);
+  const dayKeys = new Set([localDateKey(now)]);
+  const monthKeys = new Set([`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`]);
+  const years = new Set([now.getFullYear()]);
+  state.records.forEach((record) => {
+    const date = registrationDateParts(record.createdAt);
+    if (!date) return;
+    dayKeys.add(`${date.year}-${String(date.month + 1).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`);
+    monthKeys.add(`${date.year}-${String(date.month + 1).padStart(2, '0')}`);
+    years.add(date.year);
+  });
+  const currentDay = localDateKey(now);
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const newestFirst = (currentKey) => (left, right) => (
+    left === currentKey ? -1 : right === currentKey ? 1 : right.localeCompare(left)
+  );
+  const days = [...dayKeys].sort(newestFirst(currentDay)).map((key) => {
+    const [year, month, day] = key.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
     return {
-      key: `day:${localDateKey(date)}`,
+      key: `day:${key}`,
       type: 'day',
-      year: date.getFullYear(),
-      month: date.getMonth(),
-      day: date.getDate(),
-      label: date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
+      year,
+      month: month - 1,
+      day,
+      label: date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }),
     };
   });
-  const months = Array.from({ length: 4 }, (_, index) => {
-    const date = new Date(now.getFullYear(), now.getMonth() - 3 + index, 1);
+  const months = [...monthKeys].sort(newestFirst(currentMonth)).map((key) => {
+    const [year, month] = key.split('-').map(Number);
+    const date = new Date(year, month - 1, 1);
     return {
-      key: `month:${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`,
+      key: `month:${key}`,
       type: 'month',
-      year: date.getFullYear(),
-      month: date.getMonth(),
+      year,
+      month: month - 1,
       label: date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }),
     };
   });
-  const years = [now.getFullYear() - 1, now.getFullYear()].map((year) => ({
+  const yearPeriods = [...years].sort((left, right) => (
+    left === now.getFullYear() ? -1 : right === now.getFullYear() ? 1 : right - left
+  )).map((year) => ({
     key: `year:${year}`,
     type: 'year',
     year,
     label: String(year),
   }));
   return [
-    { key: 'days', title: 'Last 7 days, including today', periods: days },
-    { key: 'months', title: 'Current and previous 3 months', periods: months },
-    { key: 'years', title: 'Current and previous year', periods: years },
+    { key: 'days', title: 'Active registration days', periods: days },
+    { key: 'months', title: 'Active registration months', periods: months },
+    { key: 'years', title: 'Active registration years', periods: yearPeriods },
   ];
 }
 
@@ -1071,10 +1100,14 @@ function renderRegistrationAnalytics() {
   const selectedUndoneRecords = selectedRecords.filter((record) => (
     recordStatus(record) !== 'DONE' || isInProgressRecord(record)
   ));
+  const selectedUnpendingRecords = selectedRecords.filter((record) => (
+    recordStatus(record) === 'NOT ONLINE' && !isInProgressRecord(record)
+  ));
   const selectedPeriodBatch = state.registrationAnalyticsBatch?.periodKey === selectedPeriod.key;
   const checkingSelectedPeriod = selectedPeriodBatch && !state.registrationAnalyticsBatch.completed;
   const checkingAllSelected = checkingSelectedPeriod && state.registrationAnalyticsBatch.scope === 'all';
   const checkingUndoneSelected = checkingSelectedPeriod && state.registrationAnalyticsBatch.scope === 'undone';
+  const checkingUnpendingSelected = checkingSelectedPeriod && state.registrationAnalyticsBatch.scope === 'unpending';
   const viewingCompletedBatch = selectedPeriodBatch && state.registrationAnalyticsBatch.completed;
   $('registrationAnalyticsContent').innerHTML = `
     <div class="registration-analytics-periods">
@@ -1106,6 +1139,9 @@ function renderRegistrationAnalytics() {
           </button>
           <button class="button subtle registration-analytics-batch-action${checkingUndoneSelected ? ' is-checking' : ''}" id="checkUndoneRegistrationPeriodButton" type="button" ${!selectedUndoneRecords.length || state.checkingAll ? 'disabled' : ''}${checkingUndoneSelected ? ' aria-busy="true"' : ''}>
             ${checkingUndoneSelected ? `Checking ${selectedUndoneRecords.length} incomplete…` : viewingCompletedBatch && state.registrationAnalyticsBatch.scope === 'undone' ? 'View check results' : `Check all incomplete (${selectedUndoneRecords.length})`}
+          </button>
+          <button class="button subtle registration-analytics-batch-action${checkingUnpendingSelected ? ' is-checking' : ''}" id="checkUnpendingRegistrationPeriodButton" type="button" ${!selectedUnpendingRecords.length || state.checkingAll ? 'disabled' : ''}${checkingUnpendingSelected ? ' aria-busy="true"' : ''}>
+            ${checkingUnpendingSelected ? `Checking ${selectedUnpendingRecords.length} not online…` : viewingCompletedBatch && state.registrationAnalyticsBatch.scope === 'unpending' ? 'View check results' : `Check all unpending (${selectedUnpendingRecords.length})`}
           </button>
         </div>
       </div>
@@ -1142,6 +1178,9 @@ function renderRegistrationAnalytics() {
   });
   $('checkUndoneRegistrationPeriodButton').addEventListener('click', () => {
     startRegistrationPeriodChecks(selectedUndoneRecords, selectedPeriod, 'undone');
+  });
+  $('checkUnpendingRegistrationPeriodButton').addEventListener('click', () => {
+    startRegistrationPeriodChecks(selectedUnpendingRecords, selectedPeriod, 'unpending');
   });
   $('registrationAnalyticsContent').querySelectorAll('[data-analytics-check]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -1188,7 +1227,11 @@ function startRegistrationPeriodChecks(records, period, recordScope = 'all') {
   if (!records.length) return;
   const batchState = { periodKey: period.key, scope: recordScope, completed: false };
   state.registrationAnalyticsBatch = batchState;
-  const scopeLabel = recordScope === 'undone' ? 'incomplete registrations' : 'registrations';
+  const scopeLabel = recordScope === 'undone'
+    ? 'incomplete registrations'
+    : recordScope === 'unpending'
+      ? 'not-online registrations'
+      : 'registrations';
   updateCheckAllDialog(records, `Check ${scopeLabel} for ${period.label}`);
   renderRegistrationAnalytics();
   $('checkAllDialog').showModal();
@@ -1373,6 +1416,7 @@ function openDateFilterDialog(filterType) {
     $('dateFilterDialogTitle').textContent = 'Sort by registered date';
     $('dateFilterDateInputs').classList.add('hidden');
     $('dateFilterOptionHeading').textContent = 'Choose sorting order';
+    $('dateFilterPeriodOptions').classList.remove('hidden');
     $('dateFilterPeriodOptions').innerHTML = [
       { value: 'NEWEST', label: 'Newest first' },
       { value: 'OLDEST', label: 'Oldest first' },
@@ -1384,10 +1428,20 @@ function openDateFilterDialog(filterType) {
     $('dateFilterDialog').showModal();
     return;
   }
+  const isCheckAllEndpoint = filterType === 'check-all-from' || filterType === 'check-all-to';
+  const isRangeEndpoint = isCheckAllEndpoint;
   const isRegistration = filterType === 'registration';
-  const periodSelect = $(isRegistration ? 'datePeriodFilter' : 'updatedDatePeriod');
-  const dateInput = $(isRegistration ? 'registrationDateFilter' : 'updatedDateFilter');
-  const title = isRegistration ? 'Registration date' : 'Update date';
+  const periodSelect = $(isRegistration || isRangeEndpoint ? 'datePeriodFilter' : 'updatedDatePeriod');
+  const dateInput = $(filterType === 'check-all-from'
+    ? 'checkAllFromDate'
+    : filterType === 'check-all-to'
+      ? 'checkAllToDate'
+      : isRegistration ? 'registrationDateFilter' : 'updatedDateFilter');
+  const title = filterType === 'check-all-from'
+    ? 'Registration from date'
+    : filterType === 'check-all-to'
+      ? 'Registration to date'
+      : isRegistration ? 'Registration date' : 'Update date';
   $('dateFilterDialog').dataset.filterType = filterType;
   $('dateFilterDialogTitle').textContent = title;
   $('dateFilterDateInputs').classList.remove('hidden');
@@ -1411,6 +1465,14 @@ function openDateFilterDialog(filterType) {
     $('dateFilterBsInput').value = '';
     showToast(error.message, true);
   }
+  if (isRangeEndpoint) {
+    $('dateFilterOptionHeading').textContent = 'Choose a Nepali date';
+    $('dateFilterPeriodOptions').innerHTML = '';
+    $('dateFilterPeriodOptions').classList.add('hidden');
+    $('dateFilterDialog').showModal();
+    return;
+  }
+  $('dateFilterPeriodOptions').classList.remove('hidden');
   $('dateFilterOptionHeading').textContent = 'Or choose a date range';
   const periods = [
     { value: 'ALL', label: 'Any date' },
@@ -1450,6 +1512,7 @@ function openPreVoterlistDatePicker() {
     $('nepaliCalendar').classList.remove('hidden');
     $('toggleNepaliCalendar').setAttribute('aria-expanded', 'true');
     $('dateFilterOptionHeading').textContent = 'Or clear the date filter';
+    $('dateFilterPeriodOptions').classList.remove('hidden');
     $('dateFilterPeriodOptions').innerHTML = `
       <button class="date-filter-period-option" type="button" data-date-period="ALL">All dates</button>
     `;
@@ -1503,6 +1566,21 @@ function applyBsDateFilter(dateValue) {
       renderPreVoterlist();
       return;
     }
+    const filterType = $('dateFilterDialog').dataset.filterType;
+    if (filterType === 'check-all-from' || filterType === 'check-all-to') {
+      const fromInput = $('checkAllFromDate');
+      const toInput = $('checkAllToDate');
+      const target = filterType === 'check-all-from' ? fromInput : toInput;
+      const otherValue = filterType === 'check-all-from' ? toInput.value : fromInput.value;
+      if (otherValue && (filterType === 'check-all-from' ? adDate > otherValue : adDate < otherValue)) {
+        throw new Error('The registration start date must be on or before the end date.');
+      }
+      target.value = adDate;
+      const labelId = filterType === 'check-all-from' ? 'checkAllFromDateLabel' : 'checkAllToDateLabel';
+      $(labelId).textContent = dateFilterLabel('ALL', adDate);
+      $('dateFilterDialog').close();
+      return;
+    }
     applyExactDateFilter(adDate);
   } catch (error) {
     showToast(error.message, true);
@@ -1517,6 +1595,79 @@ function checkEligibleRecords() {
   return state.records.filter((record) => (
     recordStatus(record) !== 'DONE' || isInProgressRecord(record)
   ));
+}
+
+function selectedCheckAllRecords(status, fromDate, toDate, tableDatePeriod = 'ALL', tableExactDate = '') {
+  return state.records.filter((record) => {
+    const inProgress = isInProgressRecord(record);
+    const matchesStatus = status === 'ALL'
+      || (status === 'IN PROGRESS' && inProgress)
+      || (status !== 'IN PROGRESS' && status !== 'ALL' && !inProgress && recordStatus(record) === status);
+    return matchesStatus
+      && matchesDatePeriod(record, tableDatePeriod)
+      && matchesExactDate(record, 'createdAt', tableExactDate)
+      && matchesDateRange(record, fromDate, toDate);
+  });
+}
+
+async function startConfiguredCheckAll() {
+  if (state.checkingAll || state.refreshingRecords) return;
+  if (state.statusCheckPromise) {
+    showToast('Wait for the individual status check to finish before starting Check All.', true);
+    return;
+  }
+  const status = document.querySelector('input[name="checkAllStatus"]:checked')?.value || 'ALL';
+  const fromDate = $('checkAllFromDate').value;
+  const toDate = $('checkAllToDate').value;
+  const tableDatePeriod = $('datePeriodFilter').value;
+  const tableExactDate = $('registrationDateFilter').value;
+  if (Boolean(fromDate) !== Boolean(toDate)) {
+    showToast('Choose both a start date and an end date, or clear both dates.', true);
+    return;
+  }
+  if (fromDate && fromDate > toDate) {
+    showToast('The registration start date must be on or before the end date.', true);
+    return;
+  }
+
+  const startButton = $('startCheckAllButton');
+  startButton.disabled = true;
+  try {
+    if (!await loadRecords()) return;
+    const records = selectedCheckAllRecords(status, fromDate, toDate, tableDatePeriod, tableExactDate);
+    if (!records.length) {
+      showToast('No records match the selected status and date range.', true);
+      return;
+    }
+
+    const statusLabels = {
+      ALL: 'all records',
+      'NOT ONLINE': 'not-online records',
+      PENDING: 'pending records',
+      'IN PROGRESS': 'in-progress records',
+    };
+    const rangeLabel = fromDate
+      ? ` from ${dateFilterLabel('ALL', fromDate)} to ${dateFilterLabel('ALL', toDate)}`
+      : '';
+    const tableDateLabel = tableExactDate
+      ? ` in ${dateFilterLabel('ALL', tableExactDate)}`
+      : tableDatePeriod !== 'ALL'
+        ? ` for ${dateFilterLabel(tableDatePeriod, '')}`
+        : '';
+    $('checkAllOptionsDialog').close();
+    $('checkAllButton').classList.remove('is-backgrounded');
+    updateCheckAllDialog(records, `Check ${statusLabels[status]}${rangeLabel}${tableDateLabel}`);
+    $('checkAllDialog').showModal();
+    const batchPromise = runBatchChecks(records);
+    state.batchRunPromise = batchPromise;
+    try {
+      await batchPromise;
+    } finally {
+      if (state.batchRunPromise === batchPromise) state.batchRunPromise = null;
+    }
+  } finally {
+    startButton.disabled = false;
+  }
 }
 
 function isInProgressRecord(record) {
@@ -1599,8 +1750,7 @@ function renderIndividualCheckResults() {
 }
 
 function isExactNidServerUnavailableResponse(result) {
-  return /NI[DN] सर्भरबाट डेटा प्राप्त हुन सकेन। कृपया केही समयपछि पुनः प्रयास गर्नुहोस्।/u
-      .test(batchResponseMessage(result.response));
+  return NID_SERVER_UNAVAILABLE_PATTERN.test(batchResponseMessage(result.response));
 }
 
 function updateStatusCheckPromise() {
@@ -2121,7 +2271,7 @@ function renderPreVoterlist() {
   const allCount = state.preVoterlistRecords.length;
   const pendingCount = state.preVoterlistRecords.filter((record) => preVoterlistStatus(record, recordsByNin) === 'pending_nin').length;
   const updatedCount = state.preVoterlistRecords.filter((record) => preVoterlistStatus(record, recordsByNin) === 'nin_updated').length;
-  $('preVoterlistCount').textContent = String(allCount);
+  $('preVoterlistCount').textContent = String(pendingCount);
   $('preVoterlistStatusFilters').innerHTML = [
     { status: 'all', label: 'All', count: allCount },
     { status: 'pending_nin', label: 'Pending NIN', count: pendingCount },
@@ -2396,7 +2546,7 @@ function isRetryableStatusCheckError(error) {
 
 function isVoterServerUnavailableResponse(result) {
   return result.retryable === true
-    || /NI[DN] सर्भरबाट डेटा प्राप्त हुन सकेन/i.test(batchResponseMessage(result.response));
+    || NID_SERVER_UNAVAILABLE_PATTERN.test(batchResponseMessage(result.response));
 }
 
 async function checkStatusWithRetries(
@@ -2599,7 +2749,7 @@ function batchResponseMessage(value, depth = 0) {
 
 function batchResponseTone(response) {
   const text = JSON.stringify(response ?? '').toLocaleLowerCase();
-  if (/nid सर्भरबाट डेटा प्राप्त हुन सकेन|nid server did not respond/.test(text)) {
+  if (NID_SERVER_UNAVAILABLE_PATTERN.test(text) || /nid server did not respond/.test(text)) {
     return 'server-unavailable';
   }
   if (/nin activated.{0,30}portrait received successfully|portrait received successfully/.test(text)) {
@@ -2608,7 +2758,7 @@ function batchResponseTone(response) {
   if (/निवेदन स्वीकृत|मतदाता\s*(?:परिचयपत्र\s*)?(?:नं|नम्बर|नंबर)|voter.?list.{0,20}(?:no|number)/u.test(text)) {
     return 'approved';
   }
-  if (/no record found|please verify nin|verify nin, dob/.test(text)) {
+  if (NO_RECORD_FOUND_PATTERN.test(text)) {
     return 'not-found';
   }
   return 'default';
@@ -2747,8 +2897,8 @@ async function runBatchChecks(records) {
   $('checkAllButton').disabled = false;
   $('checkAllButton').classList.add('is-checking');
   $('checkAllButton').classList.remove('is-backgrounded');
-  $('checkAllButton').setAttribute('aria-label', 'Checking all incomplete records; click to view progress');
-  $('checkAllButton').title = 'Checking all incomplete records';
+  $('checkAllButton').setAttribute('aria-label', 'Status checks are running; click to view progress');
+  $('checkAllButton').title = 'Status checks are running';
   $('checkAllButton').setAttribute('aria-busy', 'true');
   $('checkAllProgress').max = records.length;
   $('checkAllProgress').value = 0;
@@ -2855,8 +3005,8 @@ async function runBatchChecks(records) {
   $('checkAllButton').disabled = false;
   $('checkAllButton').classList.remove('is-checking');
   $('checkAllButton').classList.remove('is-backgrounded');
-  $('checkAllButton').setAttribute('aria-label', 'Check all incomplete records');
-  $('checkAllButton').title = 'Check all incomplete records';
+  $('checkAllButton').setAttribute('aria-label', 'Configure Check All');
+  $('checkAllButton').title = 'Configure Check All';
   $('checkAllButton').removeAttribute('aria-busy');
   state.batchDialogReopenAvailable = false;
   renderRecords();
@@ -4107,6 +4257,25 @@ async function initializeApp() {
     $('savedRecordDialog').close();
     showToast('Record saved. You can print it later from Records & Status.');
   });
+  $('cancelCheckAllOptionsButton').addEventListener('click', () => {
+    $('checkAllOptionsDialog').close();
+  });
+  document.querySelectorAll('input[name="checkAllStatus"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      document.querySelectorAll('input[name="checkAllStatus"]').forEach((option) => {
+        option.closest('.check-all-status-option').classList.toggle('selected', option.checked);
+      });
+    });
+  });
+  $('clearCheckAllDateRangeButton').addEventListener('click', () => {
+    $('checkAllFromDate').value = '';
+    $('checkAllToDate').value = '';
+    $('checkAllFromDateLabel').textContent = 'From date (BS)';
+    $('checkAllToDateLabel').textContent = 'To date (BS)';
+  });
+  $('startCheckAllButton').addEventListener('click', () => {
+    void startConfiguredCheckAll();
+  });
   $('checkAllButton').addEventListener('click', async () => {
     animateToolbarAction($('checkAllButton'));
     if (state.checkingAll || state.batchDialogReopenAvailable) {
@@ -4132,22 +4301,13 @@ async function initializeApp() {
     button.setAttribute('aria-busy', 'true');
     try {
       if (!await loadRecords()) return;
-      updateCheckAllDialog();
-      button.classList.remove('is-backgrounded');
-      $('checkAllDialog').showModal();
-      const batchPromise = runBatchChecks(checkEligibleRecords());
-      state.batchRunPromise = batchPromise;
-      try {
-        await batchPromise;
-      } finally {
-        if (state.batchRunPromise === batchPromise) state.batchRunPromise = null;
-      }
+      $('checkAllOptionsDialog').showModal();
     } finally {
       if (!state.checkingAll) {
         button.disabled = false;
         button.classList.remove('is-checking');
-        button.setAttribute('aria-label', 'Check all incomplete records');
-        button.title = 'Check all incomplete records';
+        button.setAttribute('aria-label', 'Configure Check All');
+        button.title = 'Configure Check All';
         button.removeAttribute('aria-busy');
       }
     }

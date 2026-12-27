@@ -257,7 +257,7 @@
                 <button id="manageRecordAlertsButton" class="button toolbar-icon-only record-alert-toolbar" type="button" aria-label="Set alerts for multiple records" title="Set alerts for multiple records">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
                 </button>
-                <button id="checkAllButton" class="button check-all-action toolbar-icon-only" type="button" aria-label="Check all incomplete records" title="Check all incomplete records">
+                <button id="checkAllButton" class="button check-all-action toolbar-icon-only" type="button" aria-label="Configure Check All" title="Configure Check All">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.9 9a7 7 0 0 1 12-2L20 12M4 17v-5h5m10.1 3a7 7 0 0 1-12 2L4 12"/></svg>
                 </button>
               </div>
@@ -505,6 +505,41 @@
     <div id="batchResults" class="batch-results hidden"></div>
     <div class="dialog-actions">
       <button id="cancelCheckAllButton" class="button subtle" type="button">Cancel</button>
+    </div>
+  </dialog>
+
+  <dialog id="checkAllOptionsDialog" class="check-dialog check-all-options-dialog">
+    <form method="dialog" class="dialog-close-form">
+      <button class="dialog-close" type="submit" aria-label="Close">×</button>
+    </form>
+    <p class="eyebrow">CHECK RECORDS</p>
+    <h2>Choose records to check</h2>
+    <fieldset class="check-all-status-options">
+      <legend>Status</legend>
+      <label class="check-all-status-option selected"><input class="sr-only" type="radio" name="checkAllStatus" value="ALL" checked />Check all records</label>
+      <label class="check-all-status-option"><input class="sr-only" type="radio" name="checkAllStatus" value="NOT ONLINE" />Not online records</label>
+      <label class="check-all-status-option"><input class="sr-only" type="radio" name="checkAllStatus" value="PENDING" />Pending records</label>
+      <label class="check-all-status-option"><input class="sr-only" type="radio" name="checkAllStatus" value="IN PROGRESS" />In-progress records</label>
+    </fieldset>
+    <div class="check-all-date-range">
+      <p class="date-filter-option-heading">Registration date range (BS, Nepali calendar)</p>
+      <div class="check-all-date-range-fields">
+        <button id="checkAllFromDateButton" class="button subtle" type="button" data-date-filter="check-all-from">
+          <span id="checkAllFromDateLabel">From date (BS)</span>
+        </button>
+        <span aria-hidden="true">–</span>
+        <button id="checkAllToDateButton" class="button subtle" type="button" data-date-filter="check-all-to">
+          <span id="checkAllToDateLabel">To date (BS)</span>
+        </button>
+        <button id="clearCheckAllDateRangeButton" class="button subtle tiny" type="button">Clear</button>
+        <input id="checkAllFromDate" class="hidden" type="date" tabindex="-1" aria-hidden="true" />
+        <input id="checkAllToDate" class="hidden" type="date" tabindex="-1" aria-hidden="true" />
+      </div>
+      <p class="muted small-text">Choose both dates for an inclusive range. Any Registration date filter selected in Records &amp; Status is applied too.</p>
+    </div>
+    <div class="dialog-actions">
+      <button id="cancelCheckAllOptionsButton" class="button subtle" type="button">Cancel</button>
+      <button id="startCheckAllButton" class="button primary" type="button">Check selected records</button>
     </div>
   </dialog>
 
