@@ -21,6 +21,21 @@ const state = {
   stopBatchRequested: false,
   batchRunPromise: null,
   batchDialogReopenAvailable: false,
+  ninCheckingAll: false,
+  ninStopRequested: false,
+  ninBatchRunPromise: null,
+  ninBatchDialogReopenAvailable: false,
+  ninBatchResults: [],
+  ninActiveBatchTab: 'ALL',
+  ninSearchQuery: '',
+  ninCaptchaImage: '',
+  ninCaptchaCookies: '',
+  ninCaptchaUses: 0,
+  ninCaptchaLoading: false,
+  ninCaptchaPaused: false,
+  ninBatchHasStarted: false,
+  ninRunStartedAt: 0,
+  ninCheckedDurations: [],
   statusCheckPromise: null,
   activeStatusChecks: new Map(),
   individualCheckResults: [],
@@ -46,6 +61,7 @@ const state = {
   voterlistImportInProgress: false,
   importConfirmationResolve: null,
   selectedStatusFilter: 'NOT DONE',
+  dateRangeDraft: null,
   visibleRecordColumns: ['name', 'dob', 'nin', 'mobile', 'status', 'number', 'registered', 'registered-days', 'updated', 'updated-days', 'notes', 'actions'],
 };
 
@@ -401,6 +417,12 @@ async function softRefresh() {
       $('checkAllButton').disabled = true;
       showToast('Stopping status checks before syncing records…');
       await state.batchRunPromise;
+    }
+    if (state.ninCheckingAll) {
+      state.ninStopRequested = true;
+      $('ninCheckAllButton').disabled = true;
+      showToast('Stopping NIN checks before syncing records…');
+      await state.ninBatchRunPromise;
     }
     if (state.statusCheckPromise) {
       state.stopStatusCheckRequested = true;
@@ -1357,6 +1379,7 @@ function renderNepaliCalendar() {
   const year = Number(calendar.dataset.year);
   const month = Number(calendar.dataset.month);
   const selectedDate = $('dateFilterBsInput').value.trim();
+  const rangeDraft = state.dateRangeDraft;
   $('nepaliCalendarMonth').textContent = `${nepaliCalendarMonths[month - 1]} ${year} BS`;
 
   const monthDates = [];
@@ -1383,10 +1406,43 @@ function renderNepaliCalendar() {
     ...Array.from({ length: firstWeekday }, () => '<span aria-hidden="true"></span>'),
     ...monthDates.map((date) => {
       const day = Number(date.slice(-2));
-      const isSelected = date === selectedDate;
-      return `<button type="button" class="${isSelected ? 'selected' : ''}" data-nepali-date="${date}" aria-pressed="${isSelected}">${day}</button>`;
+      const classes = [];
+      let isSelected = date === selectedDate;
+      if (rangeDraft) {
+        const isStart = Boolean(rangeDraft.fromBs && date === rangeDraft.fromBs);
+        const isEnd = Boolean(rangeDraft.toBs && date === rangeDraft.toBs);
+        const isInRange = Boolean(
+          rangeDraft.fromBs && rangeDraft.toBs
+          && date > rangeDraft.fromBs && date < rangeDraft.toBs,
+        );
+        if (isStart) classes.push('range-start');
+        if (isEnd) classes.push('range-end');
+        if (isInRange) classes.push('in-range');
+        isSelected = isStart || isEnd;
+      } else if (isSelected) {
+        classes.push('selected');
+      }
+      return `<button type="button" class="${classes.join(' ')}" data-nepali-date="${date}" aria-pressed="${isSelected}">${day}</button>`;
     }),
   ].join('');
+}
+
+function updateDateRangeBanner() {
+  const banner = $('dateRangeSelectionBanner');
+  if (!banner) return;
+  const draft = state.dateRangeDraft;
+  if (!draft) {
+    banner.classList.add('hidden');
+    return;
+  }
+  banner.classList.remove('hidden');
+  $('dateRangeFromPreview').textContent = draft.fromBs ? `${draft.fromBs} BS` : 'Click start date';
+  $('dateRangeToPreview').textContent = draft.toBs ? `${draft.toBs} BS` : 'Click end date';
+  banner.querySelector('[data-range-step="from"]').classList.toggle('active', draft.step === 'from');
+  banner.querySelector('[data-range-step="to"]').classList.toggle('active', draft.step === 'to');
+  $('dateFilterBsLabel').textContent = draft.step === 'from'
+    ? 'Step 1: Click or enter the start date (From, BS)'
+    : 'Step 2: Click or enter the end date (To, BS)';
 }
 
 function shiftNepaliCalendarMonth(offset) {
@@ -1411,6 +1467,8 @@ function shiftNepaliCalendarMonth(offset) {
 
 function openDateFilterDialog(filterType) {
   const isSort = filterType === 'sort';
+  state.dateRangeDraft = null;
+  updateDateRangeBanner();
   if (isSort) {
     $('dateFilterDialog').dataset.filterType = filterType;
     $('dateFilterDialogTitle').textContent = 'Sort by registered date';
@@ -1428,26 +1486,53 @@ function openDateFilterDialog(filterType) {
     $('dateFilterDialog').showModal();
     return;
   }
-  const isCheckAllEndpoint = filterType === 'check-all-from' || filterType === 'check-all-to';
+  const isCheckAllEndpoint = filterType === 'check-all-from'
+    || filterType === 'check-all-to'
+    || filterType === 'nin-check-all-from'
+    || filterType === 'nin-check-all-to';
   const isRangeEndpoint = isCheckAllEndpoint;
   const isRegistration = filterType === 'registration';
   const periodSelect = $(isRegistration || isRangeEndpoint ? 'datePeriodFilter' : 'updatedDatePeriod');
-  const dateInput = $(filterType === 'check-all-from'
-    ? 'checkAllFromDate'
-    : filterType === 'check-all-to'
-      ? 'checkAllToDate'
-      : isRegistration ? 'registrationDateFilter' : 'updatedDateFilter');
-  const title = filterType === 'check-all-from'
-    ? 'Registration from date'
-    : filterType === 'check-all-to'
-      ? 'Registration to date'
-      : isRegistration ? 'Registration date' : 'Update date';
+  const isNinRange = filterType.startsWith('nin-');
+  const prefix = isNinRange ? 'ninCheckAll' : 'checkAll';
+  const fromInput = $(`${prefix}FromDate`);
+  const toInput = $(`${prefix}ToDate`);
+  const dateInput = $(isRangeEndpoint
+    ? (filterType.endsWith('-from') ? `${prefix}FromDate` : `${prefix}ToDate`)
+    : isRegistration ? 'registrationDateFilter' : 'updatedDateFilter');
+  const title = isRangeEndpoint
+    ? 'Select registration date range (BS)'
+    : isRegistration ? 'Registration date' : 'Update date';
+  if (isRangeEndpoint) {
+    let existingFromBs = '';
+    let existingToBs = '';
+    try {
+      existingFromBs = fromInput.value ? convertDateValue(fromInput.value, 'ad') : '';
+      existingToBs = toInput.value ? convertDateValue(toInput.value, 'ad') : '';
+    } catch {
+      existingFromBs = '';
+      existingToBs = '';
+    }
+    state.dateRangeDraft = {
+      prefix,
+      fromBs: existingFromBs,
+      toBs: existingToBs,
+      step: 'from',
+    };
+  }
   $('dateFilterDialog').dataset.filterType = filterType;
   $('dateFilterDialogTitle').textContent = title;
   $('dateFilterDateInputs').classList.remove('hidden');
-  $('dateFilterBsLabel').textContent = `Choose or type a ${title.toLocaleLowerCase()} (BS); press Enter to apply`;
+  if (isRangeEndpoint) {
+    updateDateRangeBanner();
+  } else {
+    $('dateFilterBsLabel').textContent = `Choose or type a ${title.toLocaleLowerCase()} (BS); press Enter to apply`;
+  }
   try {
-    $('dateFilterBsInput').value = dateInput.value ? convertDateValue(dateInput.value, 'ad') : '';
+    const initialBs = isRangeEndpoint
+      ? (state.dateRangeDraft.fromBs || state.dateRangeDraft.toBs || '')
+      : (dateInput.value ? convertDateValue(dateInput.value, 'ad') : '');
+    $('dateFilterBsInput').value = initialBs;
     if (!$('dateFilterBsInput').value) {
       const today = new Date();
       $('dateFilterBsInput').value = convertDateValue(
@@ -1466,7 +1551,7 @@ function openDateFilterDialog(filterType) {
     showToast(error.message, true);
   }
   if (isRangeEndpoint) {
-    $('dateFilterOptionHeading').textContent = 'Choose a Nepali date';
+    $('dateFilterOptionHeading').textContent = 'First click sets From date · second click sets To date';
     $('dateFilterPeriodOptions').innerHTML = '';
     $('dateFilterPeriodOptions').classList.add('hidden');
     $('dateFilterDialog').showModal();
@@ -1491,6 +1576,8 @@ function openDateFilterDialog(filterType) {
 }
 
 function openPreVoterlistDatePicker() {
+  state.dateRangeDraft = null;
+  updateDateRangeBanner();
   const dateDialog = $('dateFilterDialog');
   let selectedDate = $('preVoterlistDateFilter').value.trim();
   try {
@@ -1567,17 +1654,40 @@ function applyBsDateFilter(dateValue) {
       return;
     }
     const filterType = $('dateFilterDialog').dataset.filterType;
-    if (filterType === 'check-all-from' || filterType === 'check-all-to') {
-      const fromInput = $('checkAllFromDate');
-      const toInput = $('checkAllToDate');
-      const target = filterType === 'check-all-from' ? fromInput : toInput;
-      const otherValue = filterType === 'check-all-from' ? toInput.value : fromInput.value;
-      if (otherValue && (filterType === 'check-all-from' ? adDate > otherValue : adDate < otherValue)) {
-        throw new Error('The registration start date must be on or before the end date.');
+    if (filterType === 'check-all-from' || filterType === 'check-all-to'
+      || filterType === 'nin-check-all-from' || filterType === 'nin-check-all-to') {
+      const clickedBs = dateValue.trim();
+      const draft = state.dateRangeDraft || {
+        prefix: filterType.startsWith('nin-') ? 'ninCheckAll' : 'checkAll',
+        fromBs: '',
+        toBs: '',
+        step: 'from',
+      };
+      if (draft.step === 'from') {
+        draft.fromBs = clickedBs;
+        draft.toBs = '';
+        draft.step = 'to';
+        state.dateRangeDraft = draft;
+        $('dateFilterBsInput').value = clickedBs;
+        updateDateRangeBanner();
+        renderNepaliCalendar();
+        return;
       }
-      target.value = adDate;
-      const labelId = filterType === 'check-all-from' ? 'checkAllFromDateLabel' : 'checkAllToDateLabel';
-      $(labelId).textContent = dateFilterLabel('ALL', adDate);
+
+      let fromBs = draft.fromBs || clickedBs;
+      let toBs = clickedBs;
+      if (toBs < fromBs) {
+        [fromBs, toBs] = [toBs, fromBs];
+      }
+      const fromAd = convertDateValue(fromBs, 'bs');
+      const toAd = convertDateValue(toBs, 'bs');
+      if (!fromAd || !toAd) throw new Error('Enter a valid Nepali date range as YYYY-MM-DD.');
+      $(`${draft.prefix}FromDate`).value = fromAd;
+      $(`${draft.prefix}ToDate`).value = toAd;
+      $(`${draft.prefix}FromDateLabel`).textContent = dateFilterLabel('ALL', fromAd);
+      $(`${draft.prefix}ToDateLabel`).textContent = dateFilterLabel('ALL', toAd);
+      state.dateRangeDraft = null;
+      updateDateRangeBanner();
       $('dateFilterDialog').close();
       return;
     }
@@ -1921,12 +2031,16 @@ function beginPreVoterlistEntry(sourceRecord) {
   const mainRecord = sourceNin
     ? state.records.find((record) => String(record.nin || '').replace(/\D/g, '') === sourceNin)
     : null;
-  const dobBs = [sourceRecord.dobLoc, sourceRecord.dob]
-    .find((value) => /^\d{4}-\d{2}-\d{2}$/.test(value || '')) || '';
-  let dobAd = mainRecord?.dobAd || '';
-  if (!dobAd && dobBs) {
+  const sourceDobAd = validIsoDate(sourceRecord.dob) ? sourceRecord.dob : '';
+  const sourceDobBs = /^\d{4}-\d{2}-\d{2}$/.test(sourceRecord.dobLoc || '')
+    ? sourceRecord.dobLoc
+    : '';
+  let dobAd = mainRecord?.dobAd || sourceDobAd;
+  let dobBs = mainRecord?.dobBs || sourceDobBs;
+  if ((!dobAd && dobBs) || (!dobBs && dobAd)) {
     try {
-      dobAd = convertDateValue(dobBs, 'bs');
+      if (!dobAd) dobAd = convertDateValue(dobBs, 'bs');
+      if (!dobBs) dobBs = convertDateValue(dobAd, 'ad');
     } catch (error) {
       console.error('Could not convert the pre-voterlist date of birth:', error);
       showToast(error.message, true);
@@ -3018,6 +3132,758 @@ async function runBatchChecks(records) {
     showToast(`Check all complete: ${checked} checked, ${failed} failed.`, failed > 0);
   }
   if (!$('checkAllDialog').open) $('checkAllDialog').showModal();
+}
+
+const NIN_REQUEST_INTERVAL_MS = 2600;
+const NIN_MAX_INTERVAL_MS = 6000;
+const NIN_MAX_IN_FLIGHT = 2;
+
+function setNinCaptchaNotice(text = '', tone = 'info') {
+  const notice = $('ninCaptchaNotice');
+  if (!notice) return;
+  if (!text) {
+    notice.textContent = '';
+    notice.className = 'nin-captcha-notice is-info hidden';
+    return;
+  }
+  notice.textContent = text;
+  notice.className = `nin-captcha-notice is-${tone}`;
+}
+
+function updateNinCaptchaControls() {
+  const input = $('ninCaptchaInput');
+  const submitButton = $('startNinCheckAllButton');
+  const refreshButton = $('refreshNinCaptchaButton');
+  const stopButton = $('stopNinCheckAllButton');
+  const hasPending = state.ninBatchResults.some((item) => (
+    ['WAITING', 'CAPTCHA_INVALID'].includes(item.state)
+  ));
+  const hasCaptcha = Boolean(state.ninCaptchaImage);
+  const hasCode = Boolean(input.value.trim());
+
+  refreshButton.disabled = state.ninCaptchaLoading || state.ninCheckingAll;
+  refreshButton.classList.toggle('is-loading', state.ninCaptchaLoading);
+  input.disabled = state.ninCheckingAll;
+
+  if (state.ninCheckingAll) {
+    submitButton.textContent = 'Checking…';
+    submitButton.disabled = true;
+    stopButton.disabled = state.ninStopRequested;
+    stopButton.classList.remove('hidden');
+  } else {
+    stopButton.disabled = false;
+    stopButton.classList.add('hidden');
+    submitButton.textContent = state.ninBatchHasStarted && hasPending ? 'Continue Check' : 'Start NIN Check';
+    submitButton.disabled = !hasPending || !hasCaptcha || !hasCode || state.ninCaptchaLoading;
+  }
+}
+
+function isNinRetryableItem(item) {
+  return item.state !== 'APPROVED' && item.state !== 'CHECKING';
+}
+
+function isNinRateLimitedError(error) {
+  if (error?.status === 429 || error?.response?.rateLimited) return true;
+  return /too many requests|requests?\s*\/\s*\d+\s*second/i.test(String(error?.message || ''));
+}
+
+function isNinRetryableError(error) {
+  if (error?.response?.captchaInvalid) return false;
+  if (isNinRateLimitedError(error)) return true;
+  return error?.status === undefined || error.status === 0 || error.status >= 500;
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function checkNinWithRetries(
+  payload,
+  onRetry = () => {},
+  shouldStop = () => false,
+  acquireSlot = async () => true,
+  onRateLimit = () => {},
+  maxRetries = state.workspaceSettings.automaticStatusRetries,
+) {
+  let lastError;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (shouldStop()) {
+      const error = new Error('NIN check stopped before completion.');
+      error.code = 'NIN_CHECK_STOPPED';
+      throw error;
+    }
+    const allowed = await acquireSlot(shouldStop);
+    if (!allowed || shouldStop()) {
+      const error = new Error('NIN check stopped before completion.');
+      error.code = 'NIN_CHECK_STOPPED';
+      throw error;
+    }
+    try {
+      return await apiRequest('/api/nin-check', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (error) {
+      lastError = error;
+      if (error?.response?.captchaInvalid || !isNinRetryableError(error) || attempt >= maxRetries || shouldStop()) {
+        throw error;
+      }
+      const nextRetry = attempt + 1;
+      const isRateLimit = isNinRateLimitedError(error);
+      if (isRateLimit) {
+        onRateLimit(Math.max(NIN_REQUEST_INTERVAL_MS, Number(error?.response?.retryAfterMs) || 2500));
+      }
+      onRetry(nextRetry, error.message || 'server error', isRateLimit);
+      await waitMs(isRateLimit ? 2500 : 1200);
+    }
+  }
+  throw lastError;
+}
+
+async function loadNinCaptcha({ focusInput = true } = {}) {
+  if (state.ninCaptchaLoading) return false;
+  state.ninCaptchaLoading = true;
+  state.ninCaptchaImage = '';
+  state.ninCaptchaCookies = '';
+  state.ninCaptchaUses = 0;
+  const imageEl = $('ninCaptchaImage');
+  const placeholder = $('ninCaptchaPlaceholder');
+  imageEl.classList.add('hidden');
+  imageEl.removeAttribute('src');
+  placeholder.classList.remove('hidden', 'is-error');
+  placeholder.textContent = 'Loading captcha…';
+  updateNinCaptchaControls();
+  try {
+    const data = await apiRequest('/api/nin-captcha');
+    if (!data?.image) {
+      throw new Error('Captcha image was empty. Click Refresh to try again.');
+    }
+    const mimeType = data.mimeType || 'image/png';
+    state.ninCaptchaImage = `data:${mimeType};base64,${data.image}`;
+    state.ninCaptchaCookies = data.captchaCookies || '';
+    imageEl.src = state.ninCaptchaImage;
+    imageEl.classList.remove('hidden');
+    placeholder.classList.add('hidden');
+    $('ninCaptchaInput').value = '';
+    if (focusInput && $('ninCheckAllDialog').open) $('ninCaptchaInput').focus();
+    return true;
+  } catch (error) {
+    state.ninCaptchaImage = '';
+    state.ninCaptchaCookies = '';
+    imageEl.classList.add('hidden');
+    placeholder.classList.remove('hidden');
+    placeholder.classList.add('is-error');
+    placeholder.textContent = 'Captcha failed';
+    setNinCaptchaNotice(error.message || 'Could not load captcha. Click Refresh to retry.', 'error');
+    return false;
+  } finally {
+    state.ninCaptchaLoading = false;
+    updateNinCaptchaControls();
+  }
+}
+
+function ninBatchCounts() {
+  const counts = {
+    total: state.ninBatchResults.length,
+    approved: 0,
+    notOnline: 0,
+    other: 0,
+    error: 0,
+    remaining: 0,
+    checked: 0,
+    movedToPending: 0,
+  };
+  for (const item of state.ninBatchResults) {
+    if (item.state === 'APPROVED') {
+      counts.approved += 1;
+      counts.checked += 1;
+      if (item.statusAutoUpdated) counts.movedToPending += 1;
+    } else if (item.state === 'NOT_ONLINE') {
+      counts.notOnline += 1;
+      counts.checked += 1;
+    } else if (item.state === 'OTHER') {
+      counts.other += 1;
+      counts.checked += 1;
+    } else if (item.state === 'ERROR') {
+      counts.error += 1;
+    } else {
+      counts.remaining += 1;
+    }
+  }
+  return counts;
+}
+
+function updateNinCheckAllProgress() {
+  const counts = ninBatchCounts();
+  const progress = $('ninCheckAllProgress');
+  const completed = counts.checked + counts.error;
+  progress.max = counts.total || 1;
+  progress.value = completed;
+  progress.classList.toggle('hidden', !state.ninBatchHasStarted && completed === 0);
+  const parts = [`Checked ${counts.checked} of ${counts.total}`];
+  if (counts.approved) parts.push(`${counts.approved} approved`);
+  if (counts.notOnline) parts.push(`${counts.notOnline} not online`);
+  if (counts.other) parts.push(`${counts.other} other`);
+  if (counts.error) parts.push(`${counts.error} failed`);
+  if (counts.remaining) parts.push(`${counts.remaining} remaining`);
+  $('ninCheckAllProgressText').textContent = state.ninBatchHasStarted || completed > 0
+    ? parts.join(' · ')
+    : '';
+}
+
+function ninResultTone(stateName) {
+  if (stateName === 'APPROVED') return 'approved';
+  if (stateName === 'NOT_ONLINE') return 'not-online';
+  if (stateName === 'OTHER') return 'other';
+  if (stateName === 'ERROR') return 'error';
+  if (stateName === 'CHECKING') return 'checking';
+  if (stateName === 'CAPTCHA_INVALID') return 'captcha-invalid';
+  return 'waiting';
+}
+
+function ninResultBadgeLabel(item) {
+  if (item.state === 'APPROVED') {
+    return item.statusAutoUpdated ? 'ONLINE → PENDING' : 'ONLINE · APPROVED';
+  }
+  if (item.state === 'NOT_ONLINE') return 'NOT ONLINE';
+  if (item.state === 'OTHER') return 'OTHER RESPONSE';
+  if (item.state === 'ERROR') return 'ERROR';
+  if (item.state === 'CHECKING') return 'CHECKING…';
+  if (item.state === 'CAPTCHA_INVALID') return 'CAPTCHA RETRY';
+  return 'WAITING';
+}
+
+function ninBatchTabs() {
+  const counts = ninBatchCounts();
+  const tabs = [
+    { key: 'ALL', label: 'All records', count: counts.total, tone: 'default' },
+    { key: 'APPROVED', label: 'Online / Approved', count: counts.approved, tone: 'approved' },
+    { key: 'NOT_ONLINE', label: 'Not Online', count: counts.notOnline, tone: 'not-online' },
+    { key: 'OTHER', label: 'Other Responses', count: counts.other, tone: 'other' },
+  ];
+  if (counts.error) {
+    tabs.push({ key: 'ERROR', label: 'Errors', count: counts.error, tone: 'error' });
+  }
+  if (counts.remaining) {
+    tabs.push({ key: 'REMAINING', label: 'Remaining', count: counts.remaining, tone: 'waiting' });
+  }
+  const uniqueOthers = new Map();
+  for (const item of state.ninBatchResults) {
+    if (item.state !== 'OTHER') continue;
+    const messageKey = item.message || 'Unexpected response';
+    const tabKey = `OTHER_MSG::${messageKey}`;
+    if (!uniqueOthers.has(tabKey)) {
+      const short = messageKey.length > 34 ? `${messageKey.slice(0, 31)}…` : messageKey;
+      uniqueOthers.set(tabKey, { key: tabKey, label: short, count: 0, tone: 'other', fullTitle: messageKey });
+    }
+    uniqueOthers.get(tabKey).count += 1;
+  }
+  if (uniqueOthers.size > 1) {
+    tabs.push(...uniqueOthers.values());
+  }
+  return tabs;
+}
+
+function ninItemsForTab(tabKey) {
+  let items = state.ninBatchResults;
+  if (tabKey === 'REMAINING') {
+    items = items.filter((item) => (
+      ['WAITING', 'CHECKING', 'CAPTCHA_INVALID'].includes(item.state)
+    ));
+  } else if (tabKey.startsWith('OTHER_MSG::')) {
+    const messageKey = tabKey.slice('OTHER_MSG::'.length);
+    items = items.filter((item) => (
+      item.state === 'OTHER' && (item.message || 'Unexpected response') === messageKey
+    ));
+  } else if (tabKey !== 'ALL') {
+    items = items.filter((item) => item.state === tabKey);
+  }
+  const query = state.ninSearchQuery.trim().toLowerCase();
+  if (!query) return items;
+  return items.filter((item) => (
+    String(item.record.fullName || '').toLowerCase().includes(query)
+    || String(item.record.nin || '').toLowerCase().includes(query)
+    || String(item.message || '').toLowerCase().includes(query)
+    || String(item.messageLoc || '').toLowerCase().includes(query)
+    || String(item.applicationStatus || '').toLowerCase().includes(query)
+    || String(item.ninStatus || '').toLowerCase().includes(query)
+  ));
+}
+
+function escapeCsvCell(value) {
+  let str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function exportNinResultsCsv() {
+  if (!state.ninBatchResults.length) {
+    showToast('No NIN check results to export.', true);
+    return;
+  }
+  const headers = [
+    'Full Name',
+    'NIN',
+    'Outcome',
+    'Previous Status',
+    'Current Status',
+    'Auto Updated',
+    'HTTP Status',
+    'Application Status',
+    'NIN Status',
+    'Message',
+    'Nepali Message',
+  ];
+  const rows = state.ninBatchResults.map((item) => [
+    item.record.fullName,
+    item.record.nin,
+    ninResultBadgeLabel(item),
+    item.previousStatus || '',
+    recordStatus(item.record),
+    item.statusAutoUpdated ? 'YES' : 'NO',
+    item.httpStatus || '',
+    item.applicationStatus || '',
+    item.ninStatus || '',
+    item.message || '',
+    item.messageLoc || '',
+  ]);
+  const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  link.href = url;
+  link.download = `nin-online-check-${stamp}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  showToast(`Exported ${rows.length} NIN check records to CSV.`);
+}
+
+async function copyNinSummary() {
+  const counts = ninBatchCounts();
+  const lines = [
+    `NIN Online Check Summary (${new Date().toLocaleString()})`,
+    `Total records: ${counts.total}`,
+    `Online / Approved: ${counts.approved}${counts.movedToPending ? ` (${counts.movedToPending} auto-moved to PENDING)` : ''}`,
+    `Not Online (Citizen Not Found): ${counts.notOnline}`,
+    `Other Responses: ${counts.other}`,
+    `Errors: ${counts.error}`,
+    `Remaining: ${counts.remaining}`,
+  ];
+  const otherItems = state.ninBatchResults.filter((item) => item.state === 'OTHER');
+  if (otherItems.length) {
+    lines.push('', 'Other responses:');
+    for (const item of otherItems.slice(0, 20)) {
+      lines.push(`- ${item.record.fullName} (${item.record.nin}): ${item.message || 'Unexpected response'}`);
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'));
+    showToast('NIN check summary copied to clipboard.');
+  } catch {
+    showToast('Could not copy summary to clipboard.', true);
+  }
+}
+
+function renderNinBatchResults() {
+  const container = $('ninBatchResults');
+  if (!state.ninBatchResults.length) {
+    container.classList.remove('hidden');
+    container.innerHTML = `
+      <div class="batch-empty-state">
+        <span aria-hidden="true">✓</span>
+        <div><strong>No matching records</strong><p>No records match the selected status and registration date range.</p></div>
+      </div>`;
+    return;
+  }
+
+  container.classList.remove('hidden');
+  const tabs = ninBatchTabs();
+  if (!tabs.some((tab) => tab.key === state.ninActiveBatchTab)) {
+    state.ninActiveBatchTab = 'ALL';
+  }
+  const activeItems = ninItemsForTab(state.ninActiveBatchTab);
+  const groupRetryItems = state.ninActiveBatchTab === 'ALL'
+    ? activeItems.filter(isNinRetryableItem)
+    : activeItems.filter((item) => item.state !== 'CHECKING');
+
+  container.innerHTML = `
+    <div class="batch-group-toolbar">
+      <div class="batch-response-tabs" role="tablist" aria-label="Filter NIN check results">
+        ${tabs.map((tab) => `
+          <button class="batch-response-tab nin-tone-${tab.tone}${tab.key === state.ninActiveBatchTab ? ' active' : ''}" type="button" role="tab" aria-selected="${tab.key === state.ninActiveBatchTab}" data-nin-tab="${escapeHtml(tab.key)}" title="${escapeHtml(tab.fullTitle || tab.label)}">
+            <span>${escapeHtml(tab.label)}</span>
+            <small>${tab.count} ${tab.count === 1 ? 'record' : 'records'}</small>
+          </button>
+        `).join('')}
+      </div>
+      <button class="button primary batch-group-retry" type="button" data-nin-retry-group ${state.ninCheckingAll || !groupRetryItems.length ? 'disabled' : ''}>
+        ${state.ninCheckingAll
+          ? 'Checking…'
+          : state.ninActiveBatchTab === 'ALL'
+            ? `Retry all incomplete (${groupRetryItems.length})`
+            : `Retry this group (${groupRetryItems.length})`}
+      </button>
+    </div>
+    <div class="batch-table-scroll" role="tabpanel">
+      <table class="batch-table nin-batch-table">
+        <thead><tr><th>Name</th><th>NIN</th><th>Server response</th><th>Status</th></tr></thead>
+        <tbody>
+          ${activeItems.map((item) => {
+            const tone = ninResultTone(item.state);
+            const currentStatus = recordStatus(item.record);
+            const responseMessage = item.message || 'Waiting to be checked.';
+            const canRowRetry = item.state !== 'APPROVED' && item.state !== 'CHECKING';
+            return `
+              <tr class="batch-record-row nin-tone-${tone} status-row-${currentStatus.toLowerCase().replace(/\s+/g, '-')}">
+                <td><strong>${escapeHtml(item.record.fullName)}</strong></td>
+                <td>${escapeHtml(item.record.nin)}</td>
+                <td><p class="batch-row-response">${escapeHtml(responseMessage)}</p></td>
+                <td>
+                  <div class="nin-status-cell">
+                    ${statusPill(currentStatus)}
+                    ${canRowRetry
+                      ? `<button class="button subtle tiny nin-row-retry" type="button" data-nin-retry-row="${escapeHtml(item.record._id)}" ${state.ninCheckingAll ? 'disabled' : ''}>Retry</button>`
+                      : ''}
+                  </div>
+                </td>
+              </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>`;
+
+  container.querySelectorAll('[data-nin-tab]').forEach((button) => {
+    button.addEventListener('click', () => {
+      state.ninActiveBatchTab = button.dataset.ninTab;
+      renderNinBatchResults();
+    });
+  });
+
+  const retryNinItems = (items) => {
+    if (!items.length || state.ninCheckingAll) return;
+    if (!state.ninCaptchaImage) {
+      setNinCaptchaNotice('Wait for the captcha image to load, then enter the code.', 'warning');
+      return;
+    }
+    if (!$('ninCaptchaInput').value.trim()) {
+      setNinCaptchaNotice('Enter the captcha code above, then click Retry.', 'warning');
+      $('ninCaptchaInput').focus();
+      return;
+    }
+    void runNinBatchChecks({ targetItems: items });
+  };
+
+  container.querySelector('[data-nin-retry-group]')?.addEventListener('click', () => {
+    const items = state.ninActiveBatchTab === 'ALL'
+      ? ninItemsForTab('ALL').filter(isNinRetryableItem)
+      : ninItemsForTab(state.ninActiveBatchTab).filter((item) => item.state !== 'CHECKING');
+    retryNinItems(items);
+  });
+
+  container.querySelectorAll('[data-nin-retry-row]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const recordId = button.dataset.ninRetryRow;
+      const item = state.ninBatchResults.find((entry) => entry.record._id === recordId);
+      if (item) retryNinItems([item]);
+    });
+  });
+}
+
+async function openNinCheckAllSession() {
+  if (state.ninCheckingAll || state.refreshingRecords) return;
+  const status = document.querySelector('input[name="ninCheckAllStatus"]:checked')?.value || 'ALL';
+  const fromDate = $('ninCheckAllFromDate').value;
+  const toDate = $('ninCheckAllToDate').value;
+  const tableDatePeriod = $('datePeriodFilter').value;
+  const tableExactDate = $('registrationDateFilter').value;
+  if (Boolean(fromDate) !== Boolean(toDate)) {
+    showToast('Choose both a start date and an end date, or clear both dates.', true);
+    return;
+  }
+  if (fromDate && fromDate > toDate) {
+    showToast('The registration start date must be on or before the end date.', true);
+    return;
+  }
+
+  const openButton = $('openNinCheckAllButton');
+  openButton.disabled = true;
+  try {
+    if (!await loadRecords()) return;
+    const records = selectedCheckAllRecords(status, fromDate, toDate, tableDatePeriod, tableExactDate);
+    if (!records.length) {
+      showToast('No records match the selected status and date range.', true);
+      return;
+    }
+
+    const statusLabels = {
+      ALL: 'all records',
+      'NOT ONLINE': 'not-online records',
+      PENDING: 'pending records',
+      'IN PROGRESS': 'in-progress records',
+    };
+    const rangeLabel = fromDate
+      ? ` from ${dateFilterLabel('ALL', fromDate)} to ${dateFilterLabel('ALL', toDate)}`
+      : '';
+    const tableDateLabel = tableExactDate
+      ? ` in ${dateFilterLabel('ALL', tableExactDate)}`
+      : tableDatePeriod !== 'ALL'
+        ? ` for ${dateFilterLabel(tableDatePeriod, '')}`
+        : '';
+
+    state.ninBatchResults = records.map((record) => ({
+      record,
+      state: 'WAITING',
+      httpStatus: 0,
+      message: 'Waiting for captcha verification to start.',
+      messageLoc: '',
+      applicationStatus: '',
+      ninStatus: '',
+      previousStatus: recordStatus(record),
+      statusAutoUpdated: false,
+      rawResponse: null,
+    }));
+    state.ninActiveBatchTab = 'ALL';
+    state.ninSearchQuery = '';
+    state.ninBatchHasStarted = false;
+    state.ninCaptchaPaused = false;
+    state.ninStopRequested = false;
+    state.ninCaptchaUses = 0;
+    state.ninRunStartedAt = 0;
+    state.ninCheckedDurations = [];
+
+    $('ninCheckAllTitle').textContent = `Check NIN online status · ${statusLabels[status]}${rangeLabel}${tableDateLabel}`;
+    setNinCaptchaNotice('');
+    $('ninCheckAllOptionsDialog').close();
+    $('ninCheckAllButton').classList.remove('is-backgrounded');
+    updateNinCheckAllProgress();
+    renderNinBatchResults();
+    $('ninCheckAllDialog').showModal();
+    void loadNinCaptcha({ focusInput: true });
+  } finally {
+    openButton.disabled = false;
+  }
+}
+
+async function runNinBatchChecks({ retryErrorsOnly = false, targetItems = null } = {}) {
+  if (state.ninCheckingAll) return;
+  const captchaCode = $('ninCaptchaInput').value.trim();
+  if (!state.ninCaptchaImage) {
+    setNinCaptchaNotice('Please load a valid captcha image first.', 'warning');
+    return;
+  }
+  if (!captchaCode) {
+    setNinCaptchaNotice('Enter the captcha code shown above to start checking.', 'warning');
+    $('ninCaptchaInput').focus();
+    return;
+  }
+
+  const queue = Array.isArray(targetItems)
+    ? targetItems
+    : state.ninBatchResults.filter((item) => (
+      retryErrorsOnly
+        ? item.state === 'ERROR'
+        : ['WAITING', 'CAPTCHA_INVALID'].includes(item.state)
+    ));
+  if (!queue.length) {
+    showToast('There are no remaining records to check.');
+    return;
+  }
+
+  const maxRetries = state.workspaceSettings.automaticStatusRetries;
+  const maxInFlight = Math.min(state.workspaceSettings.checkAllConcurrency, NIN_MAX_IN_FLIGHT, queue.length);
+
+  state.ninCheckingAll = true;
+  state.ninBatchHasStarted = true;
+  state.ninCaptchaPaused = false;
+  state.ninStopRequested = false;
+  state.ninBatchDialogReopenAvailable = false;
+
+  const toolbarBtn = $('ninCheckAllButton');
+  toolbarBtn.disabled = false;
+  toolbarBtn.classList.add('is-checking');
+  toolbarBtn.classList.remove('is-backgrounded');
+  toolbarBtn.setAttribute('aria-label', 'NIN online checks are running; click to view progress');
+  toolbarBtn.title = 'NIN online checks are running';
+  toolbarBtn.setAttribute('aria-busy', 'true');
+
+  setNinCaptchaNotice('');
+  updateNinCaptchaControls();
+
+  let captchaStoppedRecord = null;
+  let stoppedByUser = false;
+  let nextIndex = 0;
+  let currentIntervalMs = NIN_REQUEST_INTERVAL_MS;
+  let nextDispatchAt = 0;
+  let dispatchChain = Promise.resolve();
+
+  const acquireDispatchSlot = (shouldStop) => {
+    const slot = dispatchChain.then(async () => {
+      while (!shouldStop()) {
+        const wait = nextDispatchAt - Date.now();
+        if (wait <= 0) {
+          nextDispatchAt = Date.now() + currentIntervalMs;
+          return true;
+        }
+        await waitMs(Math.min(wait, 100));
+      }
+      return false;
+    });
+    dispatchChain = slot.catch(() => {});
+    return slot;
+  };
+
+  const pushGlobalBackoff = (delayMs) => {
+    currentIntervalMs = Math.min(NIN_MAX_INTERVAL_MS, currentIntervalMs + 800);
+    const target = Date.now() + Math.max(currentIntervalMs, delayMs);
+    if (target > nextDispatchAt) nextDispatchAt = target;
+  };
+
+  const runWorker = async () => {
+    while (!state.ninStopRequested) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      if (idx >= queue.length) return;
+      const entry = queue[idx];
+
+      entry.state = 'CHECKING';
+      entry.message = 'Waiting for NIN server response…';
+      entry.messageLoc = '';
+      entry.applicationStatus = '';
+      entry.ninStatus = '';
+      entry.httpStatus = 0;
+      entry.rawResponse = null;
+      renderNinBatchResults();
+      updateNinCheckAllProgress();
+
+      try {
+        const result = await checkNinWithRetries(
+          {
+            nin: entry.record.nin,
+            captchaCode,
+            captchaCookies: state.ninCaptchaCookies,
+          },
+          (retryNumber, reason, isRateLimit) => {
+            entry.message = isRateLimit
+              ? `Rate limited (1 req/sec). Backing off & retrying (${retryNumber}/${maxRetries})…`
+              : `${reason} Retrying (${retryNumber}/${maxRetries})…`;
+            renderNinBatchResults();
+          },
+          () => state.ninStopRequested,
+          acquireDispatchSlot,
+          pushGlobalBackoff,
+          maxRetries,
+        );
+
+        const updatedRecord = {
+          ...result.record,
+          createdAt: entry.record.createdAt,
+          statusCheckCount: result.requestCount ?? (entry.record.statusCheckCount || 0) + 1,
+          uniqueSearchResponses: cacheableSearchResponses(result.responses || []),
+        };
+        entry.record = updatedRecord;
+        entry.state = result.classification;
+        entry.httpStatus = result.httpStatus || 0;
+        entry.message = result.message || '';
+        entry.messageLoc = result.messageLoc || '';
+        entry.applicationStatus = result.applicationStatus || '';
+        entry.ninStatus = result.ninStatus || '';
+        entry.previousStatus = result.previousStatus || recordStatus(updatedRecord);
+        entry.statusAutoUpdated = Boolean(result.statusAutoUpdated);
+        entry.rawResponse = result.rawResponse ?? result.response ?? null;
+
+        state.records = state.records.map((item) => item._id === updatedRecord._id ? updatedRecord : item);
+        state.recordsLoaded = true;
+        cacheRecordsOrNotify();
+        renderRecords();
+      } catch (error) {
+        if (error?.code === 'NIN_CHECK_STOPPED') {
+          if (state.ninCaptchaPaused) {
+            entry.state = 'CAPTCHA_INVALID';
+            entry.message = 'Paused because captcha became invalid or expired.';
+          } else {
+            entry.state = 'WAITING';
+            entry.message = 'Stopped before completion.';
+            stoppedByUser = true;
+          }
+        } else if (error?.response?.captchaInvalid) {
+          entry.state = 'CAPTCHA_INVALID';
+          entry.httpStatus = error.response?.httpStatus || error.status || 422;
+          entry.message = error.message || 'Invalid or expired captcha code.';
+          entry.rawResponse = error.response?.rawResponse ?? error.response ?? null;
+          if (!captchaStoppedRecord) captchaStoppedRecord = entry.record;
+          state.ninCaptchaPaused = true;
+          state.ninStopRequested = true;
+        } else {
+          entry.state = 'ERROR';
+          entry.httpStatus = error.status || 0;
+          entry.message = error.message || 'Unable to check this record right now.';
+          entry.rawResponse = error.response ?? null;
+        }
+      }
+
+      updateNinCaptchaControls();
+      renderNinBatchResults();
+      updateNinCheckAllProgress();
+    }
+    if (!state.ninCaptchaPaused && nextIndex < queue.length) {
+      stoppedByUser = true;
+    }
+  };
+
+  const runPromise = Promise.all(Array.from({ length: maxInFlight }, () => runWorker()));
+
+  state.ninBatchRunPromise = runPromise;
+  try {
+    await runPromise;
+  } finally {
+    if (state.ninBatchRunPromise === runPromise) state.ninBatchRunPromise = null;
+    state.ninCheckingAll = false;
+    state.ninBatchDialogReopenAvailable = false;
+    toolbarBtn.disabled = false;
+    toolbarBtn.classList.remove('is-checking', 'is-backgrounded');
+    toolbarBtn.setAttribute('aria-label', 'Configure NIN Online Check All');
+    toolbarBtn.title = 'NIN Online Check All';
+    toolbarBtn.removeAttribute('aria-busy');
+  }
+
+  const counts = ninBatchCounts();
+  renderRecords();
+  renderNinBatchResults();
+  updateNinCheckAllProgress();
+
+  if (captchaStoppedRecord) {
+    setNinCaptchaNotice(
+      `Invalid or expired captcha at ${captchaStoppedRecord.fullName} (${counts.remaining} remaining). Enter the new captcha above and click Continue Check.`,
+      'warning',
+    );
+    showToast(`NIN check paused: invalid captcha (${counts.remaining} remaining).`, true);
+    if (!$('ninCheckAllDialog').open) $('ninCheckAllDialog').showModal();
+    void loadNinCaptcha({ focusInput: true });
+    return;
+  }
+
+  if (stoppedByUser && counts.remaining) {
+    setNinCaptchaNotice(
+      `Stopped with ${counts.remaining} remaining. Click Continue Check to resume.`,
+      'warning',
+    );
+    updateNinCaptchaControls();
+    if (!state.refreshingRecords) {
+      showToast(`NIN check stopped: ${counts.checked} checked, ${counts.remaining} remaining.`);
+    }
+    return;
+  }
+
+  setNinCaptchaNotice('');
+  updateNinCaptchaControls();
+  showToast(
+    `NIN check complete: ${counts.approved} approved, ${counts.notOnline} not online, ${counts.other} other${counts.error ? `, ${counts.error} failed` : ''}.`,
+    counts.error > 0,
+  );
+  if (!$('ninCheckAllDialog').open) $('ninCheckAllDialog').showModal();
 }
 
 function verificationUrl(record) {
@@ -4233,6 +5099,10 @@ async function initializeApp() {
   });
   $('openRegistrationSort').addEventListener('click', () => openDateFilterDialog('sort'));
   $('closeDateFilterDialog').addEventListener('click', () => $('dateFilterDialog').close());
+  $('dateFilterDialog').addEventListener('close', () => {
+    state.dateRangeDraft = null;
+    updateDateRangeBanner();
+  });
   $('dateFilterDialog').addEventListener('click', (event) => {
     if (event.target === $('dateFilterDialog')) $('dateFilterDialog').close();
   });
@@ -4320,6 +5190,83 @@ async function initializeApp() {
       state.batchDialogReopenAvailable = true;
       $('checkAllButton').classList.add('is-backgrounded');
       $('checkAllButton').setAttribute('aria-label', 'Check All is running in the background; open progress');
+    }
+  });
+  $('cancelNinCheckAllOptionsButton').addEventListener('click', () => {
+    $('ninCheckAllOptionsDialog').close();
+  });
+  document.querySelectorAll('input[name="ninCheckAllStatus"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      document.querySelectorAll('input[name="ninCheckAllStatus"]').forEach((option) => {
+        option.closest('.check-all-status-option').classList.toggle('selected', option.checked);
+      });
+    });
+  });
+  $('clearNinCheckAllDateRangeButton').addEventListener('click', () => {
+    $('ninCheckAllFromDate').value = '';
+    $('ninCheckAllToDate').value = '';
+    $('ninCheckAllFromDateLabel').textContent = 'From date (BS)';
+    $('ninCheckAllToDateLabel').textContent = 'To date (BS)';
+  });
+  $('openNinCheckAllButton').addEventListener('click', () => {
+    void openNinCheckAllSession();
+  });
+  $('ninCheckAllButton').addEventListener('click', async () => {
+    animateToolbarAction($('ninCheckAllButton'));
+    if (state.ninCheckingAll || state.ninBatchDialogReopenAvailable) {
+      if (!$('ninCheckAllDialog').open) {
+        state.ninBatchDialogReopenAvailable = false;
+        $('ninCheckAllButton').classList.remove('is-backgrounded');
+        $('ninCheckAllButton').setAttribute(
+          'aria-label',
+          state.ninCheckingAll ? 'NIN online checks are running; open progress' : 'Open NIN check results',
+        );
+        $('ninCheckAllDialog').showModal();
+      }
+      return;
+    }
+    if (state.refreshingRecords) return;
+    const button = $('ninCheckAllButton');
+    button.disabled = true;
+    button.classList.add('is-checking');
+    button.setAttribute('aria-busy', 'true');
+    try {
+      if (!await loadRecords()) return;
+      $('ninCheckAllOptionsDialog').showModal();
+    } finally {
+      if (!state.ninCheckingAll) {
+        button.disabled = false;
+        button.classList.remove('is-checking');
+        button.setAttribute('aria-label', 'Configure NIN Online Check All');
+        button.title = 'NIN Online Check All';
+        button.removeAttribute('aria-busy');
+      }
+    }
+  });
+  $('refreshNinCaptchaButton').addEventListener('click', () => {
+    void loadNinCaptcha({ focusInput: true });
+  });
+  $('ninCaptchaInput').addEventListener('input', () => {
+    updateNinCaptchaControls();
+  });
+  $('ninCaptchaForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void runNinBatchChecks();
+  });
+  $('stopNinCheckAllButton').addEventListener('click', () => {
+    state.ninStopRequested = true;
+    $('stopNinCheckAllButton').disabled = true;
+    setNinCaptchaNotice('Stopping after the current record finishes…', 'warning');
+  });
+  $('cancelNinCheckAllButton').addEventListener('click', () => {
+    $('ninCheckAllDialog').close();
+  });
+  $('ninCheckAllDialog').addEventListener('close', () => {
+    $('stopNinCheckAllButton').disabled = false;
+    if (state.ninCheckingAll) {
+      state.ninBatchDialogReopenAvailable = true;
+      $('ninCheckAllButton').classList.add('is-backgrounded');
+      $('ninCheckAllButton').setAttribute('aria-label', 'NIN online checks are running in the background; open progress');
     }
   });
   document.querySelectorAll('.tab[data-tab]').forEach((button) => {
