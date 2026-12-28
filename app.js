@@ -61,6 +61,7 @@ const state = {
   voterlistImportInProgress: false,
   importConfirmationResolve: null,
   selectedStatusFilter: 'NOT DONE',
+  showAlertRecordsOnly: false,
   dateRangeDraft: null,
   visibleRecordColumns: ['name', 'dob', 'nin', 'mobile', 'status', 'number', 'registered', 'registered-days', 'updated', 'updated-days', 'notes', 'actions'],
 };
@@ -437,6 +438,7 @@ async function softRefresh() {
     $('updatedDateFilter').value = '';
     $('registrationSort').value = 'NEWEST';
     state.selectedStatusFilter = 'NOT DONE';
+    state.showAlertRecordsOnly = false;
     $('preVoterlistSearch').value = '';
     $('preVoterlistDateFilter').value = '';
     $('preVoterlistSort').value = 'PENDING_NEWEST';
@@ -1297,6 +1299,7 @@ function visibleRecords() {
         || (state.selectedStatusFilter === 'NOT DONE' && status !== 'DONE')
         || status === state.selectedStatusFilter;
     return matchesStatus
+      && (!state.showAlertRecordsOnly || Boolean(record.alertMessage))
       && matchesRecordSearch(record, search)
       && matchesDatePeriod(record, datePeriod)
       && matchesDatePeriod(record, updatedDatePeriod, 'updatedAt')
@@ -2117,7 +2120,7 @@ function renderRecords() {
     </button>`;
   recordsBody.innerHTML = filteredRecords.length
     ? filteredRecords.map((record) => `
-      <tr class="record-row status-row-${recordStatus(record).toLowerCase().replace(/\s+/g, '-')}${isInProgressRecord(record) ? ' status-row-in-progress' : ''}" data-record-row="${escapeHtml(record._id)}" tabindex="0" aria-label="View ${escapeHtml(record.fullName)} details">
+      <tr class="record-row status-row-${recordStatus(record).toLowerCase().replace(/\s+/g, '-')}${isInProgressRecord(record) ? ' status-row-in-progress' : ''}${record.alertMessage ? ' record-row-has-alert' : ''}" data-record-row="${escapeHtml(record._id)}" tabindex="0" aria-label="View ${escapeHtml(record.fullName)} details">
         <td data-record-column="name"><strong>${escapeHtml(record.fullName)}</strong></td>
         <td data-record-column="dob">${escapeHtml(record.dobAd)}</td>
         <td data-record-column="nin">${escapeHtml(record.nin)}</td>
@@ -2143,6 +2146,8 @@ function renderRecords() {
     button.classList.toggle('hidden', state.workspaceSettings.hideSinglePrintButton);
   });
   applyRecordColumnVisibility();
+  $('showAlertRecordsFilter').classList.toggle('is-selected', state.showAlertRecordsOnly);
+  $('showAlertRecordsFilter').setAttribute('aria-pressed', String(state.showAlertRecordsOnly));
   $('statusCounts').querySelectorAll('[data-status-filter]').forEach((button) => {
     button.addEventListener('click', () => {
       state.selectedStatusFilter = button.dataset.statusFilter;
@@ -4461,6 +4466,7 @@ async function importVoterlistData(event) {
     $('updatedDateFilter').value = '';
     $('registrationSort').value = 'NEWEST';
     state.selectedStatusFilter = 'ALL';
+    state.showAlertRecordsOnly = false;
     $('importRecordsDialog').close();
     setTab('records');
     const refreshed = await loadRecords({ force: true });
@@ -5107,6 +5113,10 @@ async function initializeApp() {
     if (event.target === $('dateFilterDialog')) $('dateFilterDialog').close();
   });
   $('registrationSort').addEventListener('change', renderRecords);
+  $('showAlertRecordsFilter').addEventListener('click', () => {
+    state.showAlertRecordsOnly = !state.showAlertRecordsOnly;
+    renderRecords();
+  });
   $('clearFiltersButton').addEventListener('click', () => {
     $('recordsSearch').value = '';
     $('datePeriodFilter').value = 'ALL';
@@ -5115,6 +5125,7 @@ async function initializeApp() {
     $('updatedDateFilter').value = '';
     $('registrationSort').value = 'NEWEST';
     state.selectedStatusFilter = 'NOT DONE';
+    state.showAlertRecordsOnly = false;
     renderRecords();
   });
   $('printSavedRecordButton').addEventListener('click', () => {

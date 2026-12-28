@@ -406,7 +406,7 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 .registration-analytics-row span:last-child { min-width: 24px; color: var(--ink); text-align: right; }
 .registration-analytics-batch-action.is-checking, .analytics-check-action.is-checking { position: relative; padding-right: 34px; animation: check-all-glow 1.6s ease-in-out infinite; }
 .registration-analytics-batch-action.is-checking::after, .analytics-check-action.is-checking::after { position: absolute; top: 50%; right: 11px; width: 13px; height: 13px; margin-top: -8px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; content: ""; animation: check-spin .8s linear infinite; }
-.table-filters { display: grid; grid-template-columns: minmax(140px, 1.2fr) minmax(160px, 1.1fr) minmax(150px, 1fr) minmax(150px, .9fr) auto; align-items: end; gap: 10px; margin: 0 0 14px; }
+.table-filters { display: grid; grid-template-columns: minmax(140px, 1.2fr) minmax(160px, 1.1fr) minmax(150px, 1fr) minmax(150px, .9fr) minmax(145px, .9fr) auto; align-items: end; gap: 10px; margin: 0 0 14px; }
 .table-panel.filters-hidden .table-filters > .field,
 .table-panel.filters-hidden #clearFiltersButton { display: none; }
 .table-panel.filters-hidden .table-filters { display: flex; justify-content: flex-end; margin-bottom: 0; }
@@ -416,6 +416,8 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 .table-filters .field label { min-height: 15px; white-space: nowrap; font-size: 10px; }
 .table-filters input, .table-filters select { min-width: 0; padding: 9px 10px; font-size: 12px; }
 .table-filters .date-filter-field { display: grid; gap: 6px; }
+.table-filters .alert-record-filter-field { display: grid; gap: 6px; }
+.table-filters .alert-record-filter-field > span { min-height: 15px; color: #647985; font-size: 10px; white-space: nowrap; }
 .table-filters .date-filter-field label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 0; }
 .filter-count { flex: 0 0 auto; padding: 2px 7px; border: 1px solid #dce8e8; border-radius: 999px; background: #f1f7f7; color: #49606d; font-size: 10px; font-weight: 500; }
 .date-filter-trigger { display: flex; min-width: 0; width: 100%; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #526771; font: inherit; font-size: 12px; text-align: left; cursor: pointer; transition: border-color .16s ease, background .16s ease, box-shadow .16s ease, color .16s ease; }
@@ -552,6 +554,8 @@ tr:last-child td { border-bottom: 0; }
 .pre-voterlist-details-dialog { max-height: min(90vh, 900px); overscroll-behavior: contain; }
 html:has(#preVoterlistDetailsDialog[open]), body:has(#preVoterlistDetailsDialog[open]) { overflow: hidden; overscroll-behavior: none; }
 .record-row.status-row-not-online:hover td, .record-row.status-row-not-online:focus-visible td { background: #f4f7f8; }
+.record-row.record-row-has-alert td { background: #fff7f6; }
+.record-row.record-row-has-alert:hover td, .record-row.record-row-has-alert:focus-visible td { background: #ffefed; }
 .mobile-copy-button { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
 .mobile-copy-button:hover, .mobile-copy-button:focus-visible { color: var(--teal-dark); text-decoration: none; outline: none; }
 .icon-action { width: 32px; min-width: 32px; height: 32px; padding: 6px; }
