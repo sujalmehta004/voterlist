@@ -538,7 +538,7 @@ tr:last-child td { border-bottom: 0; }
 .pre-voterlist-table-heading h2 { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 15px; }
 .pre-voterlist-table-heading h2 .count { background: #faeee7; color: #bc5429; }
 .pre-voterlist-table-heading > .muted { color: #72839a; }
-.pre-voterlist-table { min-width: 1050px; }
+.pre-voterlist-table { min-width: 1180px; }
 .pre-voterlist-table th { padding: 12px; background: #fbf3ee; color: #80665b; }
 .pre-voterlist-table td { padding: 13px 12px; font-size: 12px; }
 .pre-voterlist-table tr.pre-voterlist-row-pending td { background: #fffdf5; }
@@ -558,6 +558,13 @@ tr:last-child td { border-bottom: 0; }
 .pre-voterlist-status.pending { border-color: #f4d45d; background: #fff3a9; color: #8a5a09; }
 .pre-voterlist-status.updated { border-color: #a8e8ce; background: #e4f7ed; color: #20734f; }
 .pre-voterlist-nin-value { display: inline-block; margin-left: 6px; padding: 4px 7px; border: 1px solid #b8efd5; border-radius: 6px; background: #f3fff9; color: #117254; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; white-space: nowrap; }
+.pre-voterlist-note-cell { max-width: 240px; color: #526771; font-size: 11px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pre-voterlist-note-dialog { width: min(520px, calc(100% - 32px)); }
+.pre-voterlist-note-dialog .settings-form { gap: 10px; }
+.pre-voterlist-note-dialog .settings-form label { margin: 0; }
+.pre-voterlist-note-dialog textarea { min-height: 110px; resize: vertical; }
+.pre-voterlist-note-dialog .muted, .pre-voterlist-note-dialog .message { margin: 0; }
+.pre-voterlist-note-dialog .dialog-actions { margin-top: 4px; }
 .pre-voterlist-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .pre-voterlist-actions .button { min-height: 31px; padding: 6px 9px; border-radius: 7px; font-size: 11px; }
 .pre-voterlist-actions .pre-voterlist-nin-entry-action { color: #16595a; border-color: #cedfe0; background: #fff; font-weight: 600; }
@@ -713,8 +720,10 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
 .batch-table-scroll { min-height: 0; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; border: 1px solid #dce5f1; border-radius: 13px; background: #fff; box-shadow: 0 8px 26px rgba(36, 58, 93, .07); }
 .batch-table { width: 100%; min-width: 990px; border-collapse: separate; border-spacing: 0; }
 .batch-table th { position: sticky; top: 0; z-index: 1; background: #eef3fb; color: #4b5d78; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
-.batch-table td { vertical-align: top; border-bottom: 1px solid #edf1f6; }
+.batch-table td { vertical-align: middle; border-bottom: 1px solid #edf1f6; }
 .batch-table tr:last-child td { border-bottom: 0; }
+.batch-status-cell { display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.batch-row-retry { flex: 0 0 auto; height: 26px; padding: 0 9px; font-size: 10.5px; }
 .batch-record-row:hover td { background: #fafcff; }
 .batch-record-row.status-row-done td:first-child { border-left: 3px solid #35a675; }
 .batch-record-row.status-row-in-progress td:first-child { border-left: 3px solid #f97316; }
@@ -940,6 +949,11 @@ td .subline { display: block; margin-top: 3px; color: var(--muted); font-size: 1
 .batch-response-tab.nin-tone-error,
 .batch-record-row.nin-tone-error .batch-row-response { border-color: #d7c4f2; background: #f4efff; color: #59487b; }
 .batch-response-tab.nin-tone-error.active { border-color: #b69be0; background: #ece3ff; }
+.batch-record-row.nin-tone-server-unavailable td { background: #f4efff; }
+.batch-record-row.nin-tone-server-unavailable:hover td { background: #eee6fb; }
+.batch-response-tab.nin-tone-server-unavailable,
+.batch-record-row.nin-tone-server-unavailable .batch-row-response { border-color: #d7c4f2; background: #f4efff; color: #59487b; }
+.batch-response-tab.nin-tone-server-unavailable.active { border-color: #b69be0; background: #ece3ff; }
 .record-alert-bulk-selection { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
 .record-alert-filter-controls { display: grid; flex: 0 0 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; align-items: end; }
 .record-alert-filter-controls .field { min-width: 0; margin: 0; }

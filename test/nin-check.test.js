@@ -151,6 +151,7 @@ test('detects invalid or expired captcha responses accurately', () => {
 test('detects transient portal transport and WSDL errors for automatic retry', () => {
   assert.equal(isTransientPortalBodyError({ message: 'HTTP transport error: java.net.ConnectException: Connection refused' }), true);
   assert.equal(isTransientPortalBodyError({ message: '2 counts of InaccessibleWSDLException.' }), true);
+  assert.equal(isTransientPortalBodyError({ message: 'Client received SOAP Fault from server: Internal Error Please see the server log to find more detail regarding exact cause of the failure.' }), true);
   assert.equal(isTransientPortalBodyError({ message: 'Citizen Not Found' }), false);
 });
 

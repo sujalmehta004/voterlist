@@ -2,6 +2,12 @@ const https = require('https');
 const JSON5 = require('json5');
 const { hasValidSession } = require('../lib/auth');
 
+const voterPortalAgent = new https.Agent({
+  keepAlive: true,
+  maxSockets: Infinity,
+  maxFreeSockets: 100,
+});
+
 function makeRequest(url, options, postData = null) {
   return new Promise((resolve, reject) => {
     const urlObj = new URL(url);
@@ -10,6 +16,7 @@ function makeRequest(url, options, postData = null) {
       hostname: urlObj.hostname,
       path: urlObj.pathname + urlObj.search,
       headers: options.headers || {},
+      agent: urlObj.hostname === 'applyvr.election.gov.np' ? voterPortalAgent : undefined,
     };
 
     const req = https.request(reqOptions, (res) => {
@@ -122,7 +129,9 @@ module.exports = async (req, res) => {
     return res.status(500).json({ error: "Authentication is temporarily unavailable." });
   }
 
-  const { nin, dob, firstname } = req.body || {};
+  const { nin, dob, firstname, fastStatusCheck = false } = req.body || {};
+  const isFastCheck = fastStatusCheck === true;
+  const reqTimeout = isFastCheck ? 6000 : 10000;
   if (!nin || !dob || !firstname) {
     return res.status(400).json({ error: "Missing required body parameters (nin, dob, firstname)" });
   }
@@ -150,7 +159,7 @@ module.exports = async (req, res) => {
         const s1 = await makeRequest('https://applyvr.election.gov.np/Login/Preregistration/EnterMobileNo', {
           method: 'GET',
           headers: { 'User-Agent': UA, 'Accept': 'text/html' },
-          timeout: 10000
+          timeout: reqTimeout
         });
         const sc = s1.headers && s1.headers['set-cookie'];
         if (!sc || !Array.isArray(sc) || sc.length === 0) return { ok: false, reason: 'no-cookie' };
@@ -161,7 +170,7 @@ module.exports = async (req, res) => {
         const p = await makeRequest(postUrl, {
           method: 'POST',
           headers: { ...hdrs, 'Content-Length': '0', 'Origin': 'https://applyvr.election.gov.np', 'Referer': 'https://applyvr.election.gov.np/Login/Preregistration/EnterMobileNo' },
-          timeout: 10000
+          timeout: reqTimeout
         });
         let json = null;
         try { json = JSON.parse(p.body); } catch (e) { json = null; }
@@ -170,11 +179,17 @@ module.exports = async (req, res) => {
         if (json && json.data && json.status === 1) return { ok: true, type: 'json', data: json, cookie: cookieStr };
 
         // If portal indicates already registered, try to GET dashboard and extract prefilled JSON
-        if (( !json || !json.data || json.status !== 1 ) && typeof (json && json.message) === 'string') {
+        // Skip extra NewEnrollment round-trip on server-busy, not-found, or fastStatusCheck when message already has the status
+        const msg = json && typeof json.message === 'string' ? json.message : '';
+        if (isFastCheck && /निवेदन स्वीकृत|मतदाता\s*न\.?/i.test(msg)) {
+          return { ok: true, type: 'fast_approved', data: { message: msg }, cookie: cookieStr };
+        }
+        const isOutageOrNotFound = /NI[DN]\s*(?:सर्भर|प्रणालीको)|विवरण\s*फेला\s*परेन|no record found|verify nin/i.test(msg);
+        if ((!json || !json.data || json.status !== 1) && msg && !isOutageOrNotFound) {
           const step3 = await makeRequest('https://applyvr.election.gov.np/Dashboard/NewEnrollment', {
             method: 'GET',
             headers: { 'Cookie': cookieStr, 'User-Agent': UA, 'Referer': 'https://applyvr.election.gov.np/Login/Preregistration/EnterMobileNo' },
-            timeout: 10000
+            timeout: reqTimeout
           });
           const parsed = extractVoterJsonObject(step3.body);
           if (parsed) return { ok: true, type: 'parsed', data: parsed, cookie: cookieStr };
@@ -187,18 +202,59 @@ module.exports = async (req, res) => {
     };
 
     const candidates = [];
-    if (formattedFirstname && !/^[0-9\-/]{2,}$/.test(formattedFirstname)) candidates.push(formattedFirstname);
+    const hasFirstname = Boolean(formattedFirstname && !/^[0-9\-/]{2,}$/.test(formattedFirstname));
+    if (hasFirstname) {
+      const firstnameSlots = Math.max(1, Math.ceil(parallelCount * 0.7));
+      for (let i = 0; i < firstnameSlots; i += 1) candidates.push(formattedFirstname);
+    }
     candidates.push('sujal');
     candidates.push('');
-    while (candidates.length < parallelCount) candidates.push('sujal' + Math.floor(Math.random() * 10000));
+    while (candidates.length < parallelCount) candidates.push(hasFirstname ? formattedFirstname : ('sujal' + Math.floor(Math.random() * 10000)));
 
     const attemptPromises = candidates.slice(0, parallelCount).map(c => makeAttempt(c));
-    const results = await Promise.all(attemptPromises);
-    const successResult = results.find(r => r.ok === true);
+    const raceParallelAttempts = (promises) => new Promise((resolve) => {
+      const settled = new Array(promises.length);
+      let remaining = promises.length;
+      let resolved = false;
+      if (!remaining) {
+        resolve({ winner: null, results: [] });
+        return;
+      }
+      promises.forEach((promise, idx) => {
+        Promise.resolve(promise).then(
+          (result) => {
+            settled[idx] = result;
+            if (!resolved && result && result.ok === true) {
+              resolved = true;
+              resolve({ winner: result, results: settled });
+              return;
+            }
+            remaining -= 1;
+            if (!resolved && remaining === 0) {
+              resolved = true;
+              resolve({ winner: null, results: settled });
+            }
+          },
+          (err) => {
+            settled[idx] = { ok: false, error: err?.message || 'Attempt failed' };
+            remaining -= 1;
+            if (!resolved && remaining === 0) {
+              resolved = true;
+              resolve({ winner: null, results: settled });
+            }
+          },
+        );
+      });
+    });
+
+    const { winner: successResult, results } = await raceParallelAttempts(attemptPromises);
     let step2 = null;
     let step2Json = null;
     let sessionCookie = null;
     if (successResult) {
+      if (successResult.type === 'fast_approved') {
+        return res.status(200).json({ success: true, data: successResult.data });
+      }
       if (successResult.type === 'parsed') {
         const parsedDirect = successResult.data;
         parsedDirect._note = 'extracted_from_new_enrollment_parallel_attempt';
@@ -217,8 +273,11 @@ module.exports = async (req, res) => {
         sessionCookie = successResult.cookie;
       }
     } else {
-      // no success — try to pick a json error if any result had json with message
-      const anyJson = results.find(r => r.json && typeof r.json.message === 'string');
+      // no success — prefer definitive non-outage JSON message over transient server-unavailable messages
+      const definitiveJson = results.find(
+        r => r && r.json && typeof r.json.message === 'string' && !/NI[DN]\s*(?:सर्भर|प्रणालीको)/i.test(r.json.message),
+      );
+      const anyJson = definitiveJson || results.find(r => r && r.json && typeof r.json.message === 'string');
       if (anyJson) {
         step2Json = anyJson.json;
       } else {
@@ -242,6 +301,9 @@ module.exports = async (req, res) => {
     const alreadyRegisteredMsgRegex = /निवेदन स्वीकृत|मतदाता\s*न\.?/i;
 
     if (( !step2Json || (!step2Json.data || step2Json.status !== 1) ) && typeof (step2Json && step2Json.message) === 'string' && alreadyRegisteredMsgRegex.test(step2Json.message)) {
+      if (isFastCheck) {
+        return res.status(200).json({ success: true, data: { message: step2Json.message } });
+      }
       // The portal indicates the record is already registered (often with a Nepali message).
       // Try forcing the full payload by directly GETting the NewEnrollment dashboard first —
       // this is the most reliable way to obtain the prefilled JSON when the session already
@@ -405,11 +467,16 @@ module.exports = async (req, res) => {
     // Step 3: GET NewEnrollment dashboard page
     const step3 = await makeRequest('https://applyvr.election.gov.np/Dashboard/NewEnrollment', {
       method: 'GET',
-      headers: { 'Cookie': sessionCookie, 'User-Agent': UA, 'Referer': 'https://applyvr.election.gov.np/Login/Preregistration/EnterMobileNo' }
+      headers: { 'Cookie': sessionCookie, 'User-Agent': UA, 'Referer': 'https://applyvr.election.gov.np/Login/Preregistration/EnterMobileNo' },
+      timeout: reqTimeout
     });
 
     const parsedData = extractVoterJsonObject(step3.body);
     if (!parsedData) return res.status(500).json({ error: "Failed to extract voter information from dashboard page" });
+
+    if (isFastCheck) {
+      return res.status(200).json({ success: true, data: parsedData });
+    }
 
     // ── Province ─────────────────────────────────────────────────────────────
     const provId = String(parsedData.ProvinceId || parsedData.ProvinceCode || parsedData.PermanentState || "");

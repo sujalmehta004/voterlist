@@ -339,6 +339,7 @@
                 <th>DOB &amp; Mobile</th>
                 <th>Registered Date</th>
                 <th>Updated Date</th>
+                <th>Note</th>
                 <th>Actions</th>
               </tr></thead>
               <tbody id="preVoterlistBody"></tbody>
@@ -348,6 +349,24 @@
       </section>
     </div>
   </main>
+
+  <dialog id="preVoterlistNoteDialog" class="check-dialog pre-voterlist-note-dialog">
+    <form method="dialog" class="dialog-close-form">
+      <button class="dialog-close" type="submit" aria-label="Close">×</button>
+    </form>
+    <p class="eyebrow">PRIVATE PRE-VOTERLIST NOTE</p>
+    <h2 id="preVoterlistNoteTitle">Set a note</h2>
+    <form id="preVoterlistNoteForm" class="settings-form">
+      <label for="preVoterlistNoteInput">Note</label>
+      <textarea id="preVoterlistNoteInput" rows="5" maxlength="2000" placeholder="Add a note for the Pre Voterlist table"></textarea>
+      <p class="muted small-text">This note is only shown in the Pre Voterlist table. It is not included in the public QR page.</p>
+      <p id="preVoterlistNoteMessage" class="message" role="status"></p>
+      <div class="dialog-actions">
+        <button id="cancelPreVoterlistNoteButton" class="button subtle" type="button">Cancel</button>
+        <button id="savePreVoterlistNoteButton" class="button primary" type="submit">Save note</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="dateFilterDialog" class="check-dialog date-filter-dialog">
     <form method="dialog" class="dialog-close-form">
@@ -521,6 +540,7 @@
     <p id="checkAllProgressText" class="small-text muted"></p>
     <div id="batchResults" class="batch-results hidden"></div>
     <div class="dialog-actions">
+      <button id="stopCheckAllButton" class="button nin-stop-button hidden" type="button">Stop</button>
       <button id="cancelCheckAllButton" class="button subtle" type="button">Cancel</button>
     </div>
   </dialog>

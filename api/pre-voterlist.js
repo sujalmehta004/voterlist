@@ -113,7 +113,7 @@ module.exports = async function preVoterlist(req, res) {
     if (!await hasValidSession(req, res)) {
       return sendJson(res, 401, { error: 'Sign in to manage pre-voterlist records.' });
     }
-    if (!['GET', 'PUT'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed.' });
+    if (!['GET', 'PUT', 'PATCH'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed.' });
 
     const database = await connectToDatabase();
     const collection = database.connection.db.collection(PRE_VOTERLIST_COLLECTION);
@@ -131,6 +131,7 @@ module.exports = async function preVoterlist(req, res) {
           dob: 1,
           dobLoc: 1,
           mobilePhone: 1,
+          internalNote: 1,
           createdAt: 1,
           updatedAt: 1,
           updatedDevice: 1,
@@ -144,6 +145,28 @@ module.exports = async function preVoterlist(req, res) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return sendJson(res, 400, { error: 'Enter valid pre-voterlist record details.' });
     }
+    if (req.method === 'PATCH') {
+      const sourceId = String(body.id || '').trim();
+      if (body.action !== 'set-note' || !SOURCE_ID.test(sourceId)) {
+        return sendJson(res, 400, { error: 'Select a valid pre-voterlist record.' });
+      }
+      if (typeof body.note !== 'string') {
+        return sendJson(res, 400, { error: 'Enter the note as text.' });
+      }
+      if (body.note.length > 2000) {
+        return sendJson(res, 400, { error: 'Note must be 2,000 characters or fewer.' });
+      }
+      const internalNote = body.note.trim();
+      const result = await collection.updateOne(
+        { _id: sourceId },
+        { $set: { internalNote } },
+      );
+      if (result.matchedCount !== 1) {
+        return sendJson(res, 404, { error: 'The pre-voterlist record no longer exists.' });
+      }
+      return sendJson(res, 200, { id: sourceId, internalNote });
+    }
+
     const sourceId = String(body.id || '').trim();
     if (!SOURCE_ID.test(sourceId)) {
       return sendJson(res, 400, { error: 'Select a valid pre-voterlist record.' });

@@ -199,6 +199,7 @@ module.exports = async function ninCheck(req, res) {
     return sendJson(res, 200, {
       record: { ...updatedRecord.toObject(), statusCheckCount: requestCount },
       classification: classified.classification,
+      retryable: Boolean(classified.retryable),
       httpStatus: classified.httpStatus,
       message: classified.message,
       messageLoc: classified.messageLoc,

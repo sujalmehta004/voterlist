@@ -115,6 +115,12 @@ test('management APIs reject requests without an admin session', async () => {
     body: { recordId: '507f1f77bcf86cd799439011', alertMessage: 'Alert' },
   })).statusCode, 401);
   assert.equal((await invoke(preVoterlistApi, { ...request, method: 'GET', url: '/api/pre-voterlist' })).statusCode, 401);
+  assert.equal((await invoke(preVoterlistApi, {
+    ...request,
+    method: 'PATCH',
+    url: '/api/pre-voterlist',
+    body: { action: 'set-note', id: '16c99ae8d7d15ac6', note: 'Private note' },
+  })).statusCode, 401);
   assert.equal((await invoke(importRecordsApi, { ...request, method: 'POST', url: '/api/import-records' })).statusCode, 401);
   assert.equal((await invoke(checkStatusApi, request)).statusCode, 401);
   assert.equal((await invoke(voterSearchApi, request)).statusCode, 401);
@@ -135,6 +141,48 @@ test('management APIs reject requests without an admin session', async () => {
     url: '/api/records',
     body: { recordId: '507f1f77bcf86cd799439011', password: 'admin-password' },
   })).statusCode, 401);
+});
+
+test('pre-voterlist private notes are saved only on their source record', async () => {
+  process.env.VOTERLIST_SESSION_SECRET = 'test-secret-value-that-is-at-least-thirty-two-characters';
+  const cookieResponse = mockResponse();
+  setSessionCookie(cookieResponse, createSession());
+  const originalConfigFindOne = Config.findOne;
+  const databaseCache = global.voterlistMongoose;
+  const previousConnection = databaseCache.connection;
+  const previousPromise = databaseCache.promise;
+  const sourceRecord = { _id: '16c99ae8d7d15ac6', internalNote: '' };
+  const collection = {
+    async updateOne(filter, update) {
+      assert.deepEqual(filter, { _id: sourceRecord._id });
+      assert.deepEqual(update, { $set: { internalNote: 'Call after 5 PM' } });
+      Object.assign(sourceRecord, update.$set);
+      return { matchedCount: 1 };
+    },
+  };
+  Config.findOne = () => ({
+    select() { return this; },
+    async lean() { return { sessionVersion: 0 }; },
+  });
+  databaseCache.connection = { connection: { db: { collection: () => collection } } };
+  databaseCache.promise = null;
+
+  try {
+    const response = await invoke(preVoterlistApi, {
+      method: 'PATCH',
+      url: '/api/pre-voterlist',
+      headers: { cookie: cookieResponse.headers['Set-Cookie'].split(';')[0] },
+      body: { action: 'set-note', id: sourceRecord._id, note: '  Call after 5 PM  ' },
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.body, { id: sourceRecord._id, internalNote: 'Call after 5 PM' });
+    assert.equal(sourceRecord.internalNote, 'Call after 5 PM');
+  } finally {
+    Config.findOne = originalConfigFindOne;
+    databaseCache.connection = previousConnection;
+    databaseCache.promise = previousPromise;
+  }
 });
 
 test('pre-voterlist edit creates the normal record and appends the legacy NIN history entry atomically', async () => {

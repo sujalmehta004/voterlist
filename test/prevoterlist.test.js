@@ -25,6 +25,7 @@ test('pre-voterlist projection preserves source field names and excludes extende
     qrRedirectUrl: 'https://voterlist.sujalmehta.com.np/verify/token',
     VoterlistServerRegisteredStatus: 'done',
     updatedDevice: 'Voterlist System device',
+    internalNote: 'Call after 5 PM',
     updates: [{ at: '2026-12-05T00:00:00.000Z', action: 'Entered NID / NIN', changedFields: ['NID / NIN'] }],
     formData: { privateAdditionalField: 'not exposed' },
     token: 'not exposed',
@@ -35,6 +36,7 @@ test('pre-voterlist projection preserves source field names and excludes extende
   assert.equal(record.qrRedirectUrl, 'https://voterlist.sujalmehta.com.np/verify/token');
   assert.equal(record.VoterlistServerRegisteredStatus, 'done');
   assert.equal(record.updatedDevice, 'Voterlist System device');
+  assert.equal(record.internalNote, 'Call after 5 PM');
   assert.deepEqual(Object.keys(record), [
     '_id',
     'requestNumber',
@@ -48,6 +50,7 @@ test('pre-voterlist projection preserves source field names and excludes extende
     'dob',
     'dobLoc',
     'mobilePhone',
+    'internalNote',
     'createdAt',
     'updatedAt',
     'updatedDevice',

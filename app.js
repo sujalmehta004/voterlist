@@ -21,6 +21,9 @@ const state = {
   stopBatchRequested: false,
   batchRunPromise: null,
   batchDialogReopenAvailable: false,
+  batchActiveQueue: [],
+  batchQueuedIds: new Set(),
+  batchPumpWorkers: null,
   ninCheckingAll: false,
   ninStopRequested: false,
   ninBatchRunPromise: null,
@@ -88,6 +91,7 @@ const NIN_CAPTCHA_CACHE_KEY = 'voterlist-nin-captcha-v1';
 const ALL_BATCH_GROUP_KEY = 'all-records';
 const NID_SERVER_UNAVAILABLE_PATTERN = /NI[DN]\s*(?:सर्भरबाट डेटा प्राप्त हुन सकेन|प्रणालीको सर्भर व्यस्त भएको कारणले)/iu;
 const NO_RECORD_FOUND_PATTERN = /no record found|please verify nin|verify nin, dob|विवरण\s*फेला\s*परेन/iu;
+const NIN_FAILED_RESPONSE_PATTERN = /client received soap fault|soap fault|2 counts of inaccessiblewsdlexception|inaccessiblewsdlexception|http transport error:?\s*java\.net\.connectexception|connection refused/iu;
 const RECORD_COLUMNS = [
   { id: 'name', label: 'Name' },
   { id: 'dob', label: 'Date of birth' },
@@ -2045,7 +2049,12 @@ function saveNinCaptcha(code, cookies = '') {
   }
 }
 
-function ninSingleTone(classification) {
+function isNinFailedResponseText(value) {
+  return NIN_FAILED_RESPONSE_PATTERN.test(String(value ?? '').replace(/\s+/g, ' ').trim());
+}
+
+function ninSingleTone(classification, message = '') {
+  if (isNinFailedResponseText(message)) return 'server-unavailable';
   if (classification === 'APPROVED') return 'approved';
   if (classification === 'NOT_ONLINE' || classification === 'NOT_APPROVED') return 'not-found';
   if (classification === 'OTHER') return 'portrait';
@@ -2167,8 +2176,9 @@ function renderIndividualNinCheckResults() {
       : status;
     const message = result.message || result.error || 'No response message returned.';
     const canRetry = result.classification !== 'APPROVED';
+    const isFailedResponse = isNinFailedResponseText(message);
     return `
-      <article class="individual-check-result response-tone-${ninSingleTone(result.classification)}">
+      <article class="individual-check-result response-tone-${ninSingleTone(result.classification, message)}">
         <div class="individual-check-result-heading">
           <strong>${escapeHtml(result.record?.fullName || 'Unknown record')}</strong>
           <span>${escapeHtml(statusText)}</span>
@@ -2176,7 +2186,7 @@ function renderIndividualNinCheckResults() {
         <p class="individual-check-result-nin">NIN: ${escapeHtml(result.record?.nin || '—')}</p>
         <p class="individual-check-result-message">${escapeHtml(message)}</p>
         ${result.messageLoc ? `<p class="nin-single-result-loc">${escapeHtml(result.messageLoc)}</p>` : ''}
-        ${canRetry ? `<button class="button primary tiny${state.activeNinStatusChecks.has(result.record._id) ? ' is-retrying' : ''}" type="button" data-retry-nin-check="${escapeHtml(result.record._id)}" ${state.activeNinStatusChecks.has(result.record._id) ? 'disabled aria-busy="true"' : ''}>${state.activeNinStatusChecks.has(result.record._id) ? 'Retrying…' : 'Try again'}</button>` : ''}
+        ${canRetry ? `<button class="button primary tiny${state.activeNinStatusChecks.has(result.record._id) ? ' is-retrying' : ''}" type="button" data-retry-nin-check="${escapeHtml(result.record._id)}" ${state.activeNinStatusChecks.has(result.record._id) ? 'disabled aria-busy="true"' : ''}>${state.activeNinStatusChecks.has(result.record._id) ? 'Retrying…' : isFailedResponse ? 'Retry failed response' : 'Try again'}</button>` : ''}
       </article>`;
   }).join('');
 
@@ -2765,14 +2775,16 @@ function renderPreVoterlist() {
           </td>
           <td>${preVoterlistDateCell(record.createdAt)}</td>
           <td>${preVoterlistDateCell(record.updatedAt, record.updatedDevice)}</td>
+          <td class="pre-voterlist-note-cell">${escapeHtml(record.internalNote || '—')}</td>
           <td>
             <div class="pre-voterlist-actions">
+              <button class="button subtle" type="button" data-pre-voterlist-action="note" data-record-id="${escapeHtml(record._id)}">${record.internalNote ? 'Edit note' : 'Set note'}</button>
               <button class="button pre-voterlist-nin-entry-action" type="button" data-pre-voterlist-action="entry" data-record-id="${escapeHtml(record._id)}">NIN Number Entry</button>
             </div>
           </td>
         </tr>`;
     }).join('')
-    : `<tr><td class="empty-row" colspan="7">${state.preVoterlistRecords.length ? 'No pre-voterlist records match the current filters.' : 'No pre-voterlist records found.'}</td></tr>`;
+    : `<tr><td class="empty-row" colspan="8">${state.preVoterlistRecords.length ? 'No pre-voterlist records match the current filters.' : 'No pre-voterlist records found.'}</td></tr>`;
 }
 
 async function loadPreVoterlist({ force = false } = {}) {
@@ -2824,6 +2836,54 @@ function renderPreVoterlistHistory(updates = []) {
 
 function findPreVoterlistRecord(recordId) {
   return state.preVoterlistRecords.find((record) => record._id === recordId);
+}
+
+function openPreVoterlistNote(record) {
+  const dialog = $('preVoterlistNoteDialog');
+  dialog.dataset.recordId = record._id;
+  $('preVoterlistNoteTitle').textContent = `Note for ${record.applicantNameEn || 'applicant'}`;
+  $('preVoterlistNoteInput').value = record.internalNote || '';
+  $('preVoterlistNoteMessage').textContent = '';
+  $('savePreVoterlistNoteButton').disabled = false;
+  dialog.showModal();
+  $('preVoterlistNoteInput').focus();
+}
+
+async function savePreVoterlistNote(event) {
+  event.preventDefault();
+  const dialog = $('preVoterlistNoteDialog');
+  const recordId = dialog.dataset.recordId;
+  const record = findPreVoterlistRecord(recordId);
+  const message = $('preVoterlistNoteMessage');
+  const button = $('savePreVoterlistNoteButton');
+  if (!record) {
+    message.textContent = 'The Pre Voterlist record no longer exists. Sync and try again.';
+    return;
+  }
+
+  button.disabled = true;
+  message.textContent = '';
+  const note = $('preVoterlistNoteInput').value.trim();
+  try {
+    const result = await apiRequest('/api/pre-voterlist', {
+      method: 'PATCH',
+      body: JSON.stringify({ action: 'set-note', id: recordId, note }),
+    });
+    if (result.id !== recordId || typeof result.internalNote !== 'string') {
+      throw new Error('The saved note response was invalid. Please sync and try again.');
+    }
+    state.preVoterlistRecords = state.preVoterlistRecords.map((item) => (
+      item._id === recordId ? { ...item, internalNote: result.internalNote } : item
+    ));
+    cachePreVoterlistOrNotify();
+    renderPreVoterlist();
+    dialog.close();
+    showToast(result.internalNote ? 'Private note saved.' : 'Private note cleared.');
+  } catch (error) {
+    message.textContent = error.message || 'Could not save the private note.';
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function openPreVoterlistDetails(record) {
@@ -3008,6 +3068,7 @@ async function checkStatusWithRetries(
   onRetry = () => {},
   shouldStop = () => false,
   maxRetries = state.workspaceSettings.automaticStatusRetries,
+  retryDelayMs = RETRY_DELAY_MS,
 ) {
   let lastResult;
   let lastRetryReason = 'request failed';
@@ -3039,7 +3100,7 @@ async function checkStatusWithRetries(
 
     const retryNumber = attempt + 1;
     onRetry(retryNumber, lastRetryReason);
-    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * retryNumber));
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     if (shouldStop()) {
       if (lastResult) {
         const noResponse = !batchResponseMessage(lastResult.response)
@@ -3204,6 +3265,7 @@ async function runSingleNinRecordCheck(record, button, captchaCode, captchaCooki
     return {
       record: updatedRecord,
       classification: result.classification,
+      retryable: Boolean(result.retryable),
       message: result.message || '',
       messageLoc: result.messageLoc || '',
       previousStatus: result.previousStatus || recordStatus(updatedRecord),
@@ -3423,24 +3485,54 @@ function batchResponseGroups() {
 }
 
 function batchDisplayGroups() {
-  const hiddenResponseTones = new Set(['not-found', 'portrait', 'approved']);
   return [
     { key: ALL_BATCH_GROUP_KEY, response: null, records: state.batchResults },
-    ...batchResponseGroups().filter((group) => (
-      !hiddenResponseTones.has(batchResponseTone(group.response))
-    )),
+    ...batchResponseGroups(),
   ];
 }
 
-function renderBatchResults() {
+function replaceBatchResultsContent(container, html) {
+  const previousScroller = container.querySelector('.batch-table-scroll');
+  const scrollTop = previousScroller?.scrollTop || 0;
+  const scrollLeft = previousScroller?.scrollLeft || 0;
+  container.innerHTML = html;
+  const nextScroller = container.querySelector('.batch-table-scroll');
+  if (nextScroller) {
+    nextScroller.scrollTop = scrollTop;
+    nextScroller.scrollLeft = scrollLeft;
+  }
+}
+
+function renderBatchRecordRow(result) {
+  const isChecking = Boolean(result.checking);
+  const isQueued = state.batchQueuedIds.has(result.record._id);
+  const isBusy = isChecking || isQueued;
+  const canRetry = isRetryableBatchResult(result) || isBusy;
+  return `
+    <tr data-record-id="${escapeHtml(result.record._id)}" class="batch-record-row response-tone-${batchResponseTone(result.response)} status-row-${recordStatus(result.record).toLowerCase().replace(/\s+/g, '-')}${isInProgressRecord(result.record) ? ' status-row-in-progress' : ''}">
+      <td><strong>${escapeHtml(result.record.fullName)}</strong></td>
+      <td>${escapeHtml(result.record.nin)}</td>
+      <td><p class="batch-row-response">${escapeHtml(batchResponseMessage(result.response ?? { message: result.error || 'Awaiting first check' }) || 'No response message returned.')}</p></td>
+      <td>
+        <div class="batch-status-cell">
+          ${statusPill(recordStatus(result.record))}
+          ${canRetry
+            ? `<button class="button subtle tiny batch-row-retry" type="button" data-batch-retry-row="${escapeHtml(result.record._id)}" ${isBusy ? 'disabled' : ''}>${isChecking ? 'Checking…' : isQueued ? 'Queued…' : 'Retry'}</button>`
+            : ''}
+        </div>
+      </td>
+    </tr>`;
+}
+
+function renderBatchResults(updatedRecordId = '') {
   const container = $('batchResults');
   if (!state.batchResults.length) {
     container.classList.remove('hidden');
-    container.innerHTML = `
+    replaceBatchResultsContent(container, `
       <div class="batch-empty-state">
         <span aria-hidden="true">✓</span>
         <div><strong>All caught up</strong><p>There are no unfinished or in-progress records to check.</p></div>
-      </div>`;
+      </div>`);
     state.activeBatchResponseKey = '';
     return;
   }
@@ -3453,7 +3545,33 @@ function renderBatchResults() {
   const activeGroup = groups.find((group) => group.key === state.activeBatchResponseKey) || groups[0];
   const retryable = activeGroup.records.filter(isRetryableBatchResult);
 
-  container.innerHTML = `
+  if (updatedRecordId) {
+    const result = activeGroup.records.find((item) => item.record._id === updatedRecordId);
+    const row = Array.from(container.querySelectorAll('.batch-table tbody tr'))
+      .find((item) => item.dataset.recordId === updatedRecordId);
+    if (result && row) {
+      row.outerHTML = renderBatchRecordRow(result);
+      const retryButton = container.querySelector('[data-retry-response-group]');
+      if (retryButton) {
+        retryButton.textContent = state.checkingAll
+          ? 'Checking…'
+          : activeGroup.key === ALL_BATCH_GROUP_KEY
+            ? `Retry all incomplete (${state.batchResults.filter(isRetryableBatchResult).length})`
+            : `Retry this group (${retryable.length})`;
+        retryButton.disabled = state.checkingAll || !retryable.length;
+      }
+      const updatedRow = Array.from(container.querySelectorAll('.batch-table tbody tr'))
+        .find((item) => item.dataset.recordId === updatedRecordId);
+      updatedRow?.querySelector('[data-batch-retry-row]')?.addEventListener('click', (event) => {
+        const recordId = event.currentTarget.dataset.batchRetryRow;
+        const entry = state.batchResults.find((item) => item.record._id === recordId);
+        if (entry) queueBatchRetries([entry.record]);
+      });
+      return;
+    }
+  }
+
+  replaceBatchResultsContent(container, `
     <div class="batch-group-toolbar">
       <div class="batch-response-tabs" role="tablist" aria-label="All records and unique server responses">
         ${groups.map((group, index) => {
@@ -3482,23 +3600,21 @@ function renderBatchResults() {
       <table class="batch-table">
         <thead><tr><th>Name</th><th>NIN</th><th>Server response</th><th>Status</th></tr></thead>
         <tbody>
-          ${activeGroup.records.map((result) => `
-            <tr class="batch-record-row response-tone-${batchResponseTone(result.response)} status-row-${recordStatus(result.record).toLowerCase().replace(/\s+/g, '-')}${isInProgressRecord(result.record) ? ' status-row-in-progress' : ''}">
-              <td><strong>${escapeHtml(result.record.fullName)}</strong></td>
-              <td>${escapeHtml(result.record.nin)}</td>
-              <td><p class="batch-row-response">${escapeHtml(batchResponseMessage(result.response ?? { message: result.error || 'Awaiting first check' }) || 'No response message returned.')}</p></td>
-              <td>${statusPill(recordStatus(result.record))}</td>
-            </tr>
-          `).join('')}
+          ${activeGroup.records.map(renderBatchRecordRow).join('')}
         </tbody>
       </table>
-    </div>`;
+    </div>`);
 
   container.querySelectorAll('[data-response-group-index]').forEach((button) => {
     button.addEventListener('click', () => {
       const group = batchDisplayGroups()[Number(button.dataset.responseGroupIndex)];
       if (!group) return;
       state.activeBatchResponseKey = group.key;
+      const scroller = container.querySelector('.batch-table-scroll');
+      if (scroller) {
+        scroller.scrollTop = 0;
+        scroller.scrollLeft = 0;
+      }
       renderBatchResults();
     });
   });
@@ -3508,8 +3624,28 @@ function renderBatchResults() {
     const records = group.records
       .filter(isRetryableBatchResult)
       .map((item) => item.record);
-    void runBatchChecks(records);
+    queueBatchRetries(records);
   });
+  container.querySelectorAll('[data-batch-retry-row]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const recordId = button.dataset.batchRetryRow;
+      const entry = state.batchResults.find((item) => item.record._id === recordId);
+      if (entry) queueBatchRetries([entry.record]);
+    });
+  });
+}
+
+function queueBatchRetries(records) {
+  const eligible = records.filter((record) => {
+    const entry = state.batchResults.find((item) => item.record._id === record._id);
+    return record && !entry?.checking && !state.batchQueuedIds.has(record._id);
+  });
+  if (!eligible.length) return;
+  if (state.checkingAll && typeof state.batchPumpWorkers === 'function') {
+    state.batchPumpWorkers(eligible);
+    return;
+  }
+  void runBatchChecks(eligible);
 }
 
 function updateCheckAllDialog(records = checkEligibleRecords(), title = 'Check incomplete records') {
@@ -3518,6 +3654,7 @@ function updateCheckAllDialog(records = checkEligibleRecords(), title = 'Check i
     record,
     response: { message: 'Waiting to be checked.' },
     error: '',
+    checking: false,
   }));
   $('checkAllTitle').classList.toggle('hidden', records.length === 0);
   $('checkAllTitle').textContent = title;
@@ -3525,8 +3662,61 @@ function updateCheckAllDialog(records = checkEligibleRecords(), title = 'Check i
   $('checkAllProgress').value = 0;
   $('checkAllProgress').classList.add('hidden');
   $('checkAllProgressText').textContent = '';
+  $('stopCheckAllButton').classList.add('hidden');
+  $('stopCheckAllButton').disabled = false;
   $('cancelCheckAllButton').textContent = 'Close';
   renderBatchResults();
+}
+
+async function checkStatusBatchStream(records, { parallelCount = 8, signal, onResult }) {
+  const response = await fetch('/api/check-status', {
+    method: 'POST',
+    credentials: 'same-origin',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      parallelCount,
+      records: records.map((record) => ({
+        recordId: record._id,
+        nin: record.nin,
+        dobAd: record.dobAd,
+        firstname: record.fullName.trim().split(/\s+/)[0],
+      })),
+    }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const error = new Error(data.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    error.response = data;
+    throw error;
+  }
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const text = await response.text();
+    for (const line of text.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      onResult(JSON.parse(trimmed));
+    }
+    return;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newlineIdx = buffer.indexOf('\n');
+    while (newlineIdx !== -1) {
+      const line = buffer.slice(0, newlineIdx).trim();
+      buffer = buffer.slice(newlineIdx + 1);
+      if (line) onResult(JSON.parse(line));
+      newlineIdx = buffer.indexOf('\n');
+    }
+  }
+  const tail = buffer.trim();
+  if (tail) onResult(JSON.parse(tail));
 }
 
 async function runBatchChecks(records) {
@@ -3534,6 +3724,9 @@ async function runBatchChecks(records) {
   state.checkingAll = true;
   state.batchDialogReopenAvailable = false;
   state.stopBatchRequested = false;
+  state.batchActiveQueue = [];
+  state.batchQueuedIds = new Set();
+
   $('checkAllButton').disabled = false;
   $('checkAllButton').classList.add('is-checking');
   $('checkAllButton').classList.remove('is-backgrounded');
@@ -3543,101 +3736,180 @@ async function runBatchChecks(records) {
   $('checkAllProgress').max = records.length;
   $('checkAllProgress').value = 0;
   $('checkAllProgress').classList.remove('hidden');
-  $('checkAllProgressText').textContent = `Checking 0 of ${records.length}…`;
+  $('checkAllProgressText').textContent = `Sending all ${records.length} at once…`;
   $('checkAllTitle').classList.add('hidden');
+  $('stopCheckAllButton').classList.remove('hidden');
+  $('stopCheckAllButton').disabled = false;
   $('cancelCheckAllButton').textContent = 'Close';
   $('cancelCheckAllButton').disabled = false;
   $('checkAllDialog').querySelector('.dialog-close').disabled = false;
-  const concurrency = Math.min(state.workspaceSettings.checkAllConcurrency, records.length);
-  let checked = 0;
-  let failed = 0;
-  let nextRecordIndex = 0;
-  let running = 0;
+
+  const parallelRequestsPerRecord = 8;
+  const maxRetryWaves = Math.max(20, state.workspaceSettings.automaticStatusRetries || 20);
+  const completedRecordIds = new Set();
+  const permanentlyFailedIds = new Set();
+  let waveNumber = 0;
+  let currentWaveRecords = [...records];
+  let waveTotal = currentWaveRecords.length;
+  let waveDone = 0;
+  const abortController = new AbortController();
+
   const updateBatchProgress = () => {
-    const completed = checked + failed;
-    $('checkAllProgress').value = completed;
-    $('checkAllProgressText').textContent = `Checked ${completed} of ${records.length} · ${running} in progress (${concurrency} at once)…`;
+    const label = waveNumber === 0
+      ? `All ${waveTotal} sent at once (${parallelRequestsPerRecord}× parallel)`
+      : `Retry wave ${waveNumber}/${maxRetryWaves} (${waveTotal} sent at once)`;
+    $('checkAllProgress').max = waveTotal || 1;
+    $('checkAllProgress').value = Math.min(waveDone, waveTotal || 1);
+    $('checkAllProgressText').textContent = `${label} · ${waveDone} of ${waveTotal} responded · ${completedRecordIds.size} succeeded`;
   };
-  const checkNextRecord = async () => {
-    while (!state.stopBatchRequested) {
-      const recordIndex = nextRecordIndex;
-      nextRecordIndex += 1;
-      if (recordIndex >= records.length) return;
-      const record = records[recordIndex];
+
+  state.batchPumpWorkers = (extraRecords) => {
+    for (const extra of extraRecords) {
+      const entry = state.batchResults.find((item) => item.record._id === extra._id);
+      if (entry) {
+        entry.response = { message: 'Queued for next retry wave…' };
+        entry.error = '';
+      }
+      state.batchQueuedIds.add(extra._id);
+      state.batchActiveQueue.push(extra);
+    }
+    renderBatchResults();
+  };
+
+  while (currentWaveRecords.length > 0 && !state.stopBatchRequested) {
+    waveTotal = currentWaveRecords.length;
+    waveDone = 0;
+    const waveRecordsById = new Map(currentWaveRecords.map((rec) => [rec._id, rec]));
+    const respondedIds = new Set();
+    const nextWaveMap = new Map();
+
+    for (const record of currentWaveRecords) {
       const resultEntry = state.batchResults.find((item) => item.record._id === record._id);
       if (resultEntry) {
-        resultEntry.response = { message: 'Waiting for voterlist server response…' };
+        resultEntry.checking = true;
+        resultEntry.response = {
+          message: waveNumber === 0
+            ? `Checking voterlist server (${parallelRequestsPerRecord} parallel)…`
+            : `Retrying wave ${waveNumber}/${maxRetryWaves} (${parallelRequestsPerRecord} parallel)…`,
+        };
         resultEntry.error = '';
       }
-      running += 1;
-      updateBatchProgress();
-      renderBatchResults();
-      try {
-        const result = await checkStatusWithRetries({
-          nin: record.nin,
-          dobAd: record.dobAd,
-          firstname: record.fullName.trim().split(/\s+/)[0],
-        }, (retryNumber) => {
-          if (resultEntry) {
-            resultEntry.response = {
-              error: 'NID server did not respond. Automatically retrying.',
-              retry: `${retryNumber}/${state.workspaceSettings.automaticStatusRetries}`,
-            };
-            $('checkAllProgressText').textContent = `Retrying ${record.fullName} (${retryNumber}/${state.workspaceSettings.automaticStatusRetries})…`;
-            renderBatchResults();
-          }
-        }, () => state.stopBatchRequested);
-        if (result.cancelled) {
-          if (resultEntry) {
-            resultEntry.response = result.response ?? { message: 'Check stopped before completion.' };
-            resultEntry.error = resultEntry.response.message || '';
-          }
-          if (result.response) checked += 1;
-        } else {
-          const updatedRecord = {
-            ...result.record,
-            createdAt: record.createdAt,
-            statusCheckCount: result.requestCount ?? (record.statusCheckCount || 0) + 1,
-            uniqueSearchResponses: cacheableSearchResponses(result.responses || []),
-          };
-          state.records = state.records.map((item) => item._id === updatedRecord._id ? updatedRecord : item);
-          state.recordsLoaded = true;
-          cacheRecordsOrNotify();
-          if (resultEntry) {
-            resultEntry.record = updatedRecord;
-            resultEntry.response = result.response ?? { message: result.record.lastCheckMessage };
-          }
-          checked += 1;
+    }
+    updateBatchProgress();
+    renderBatchResults();
+
+    const handleStreamItem = (item) => {
+      const record = waveRecordsById.get(item.recordId);
+      if (!record) return;
+      respondedIds.add(record._id);
+      waveDone += 1;
+      const resultEntry = state.batchResults.find((entry) => entry.record._id === record._id);
+      if (resultEntry) resultEntry.checking = false;
+
+      if (item.error) {
+        if (resultEntry) {
+          resultEntry.response = { error: item.error };
+          resultEntry.error = item.error;
         }
-      } catch (error) {
-        if (state.stopBatchRequested && error.code === 'STATUS_CHECK_STOPPED') {
-          if (resultEntry) {
-            resultEntry.response = { message: 'Check stopped before completion.' };
-            resultEntry.error = '';
-          }
+        if (item.retryable !== false && waveNumber < maxRetryWaves && !state.stopBatchRequested) {
+          nextWaveMap.set(record._id, record);
         } else {
-          failed += 1;
-          console.error(`Could not check status for record ${record._id}:`, error);
+          permanentlyFailedIds.add(record._id);
+        }
+      } else {
+        const updatedRecord = {
+          ...item.record,
+          createdAt: record.createdAt,
+          statusCheckCount: item.requestCount ?? (record.statusCheckCount || 0) + 1,
+          uniqueSearchResponses: cacheableSearchResponses(item.responses || []),
+        };
+        state.records = state.records.map((rec) => rec._id === updatedRecord._id ? updatedRecord : rec);
+        state.recordsLoaded = true;
+        if (resultEntry) {
+          resultEntry.record = updatedRecord;
+          resultEntry.response = item.response ?? { message: item.record.lastCheckMessage };
+        }
+        const hasMessage = Boolean(batchResponseMessage(item.response));
+        const unavailable = Boolean(item.retryable || isVoterServerUnavailableResponse(item));
+        if ((unavailable || !hasMessage) && waveNumber < maxRetryWaves && !state.stopBatchRequested) {
+          nextWaveMap.set(record._id, updatedRecord);
+        } else if (unavailable || !hasMessage) {
+          permanentlyFailedIds.add(record._id);
+        } else {
+          completedRecordIds.add(record._id);
+          permanentlyFailedIds.delete(record._id);
+        }
+      }
+      updateBatchProgress();
+      renderBatchResults(record._id);
+    };
+
+    try {
+      await checkStatusBatchStream(currentWaveRecords, {
+        parallelCount: parallelRequestsPerRecord,
+        signal: abortController.signal,
+        onResult: handleStreamItem,
+      });
+    } catch (error) {
+      if (!(state.stopBatchRequested && error.name === 'AbortError')) {
+        console.error('Batch check stream error:', error);
+        for (const record of currentWaveRecords) {
+          if (respondedIds.has(record._id)) continue;
+          const resultEntry = state.batchResults.find((entry) => entry.record._id === record._id);
           if (resultEntry) {
+            resultEntry.checking = false;
             resultEntry.response = { error: error.message };
             resultEntry.error = error.message;
           }
+          if (isRetryableStatusCheckError(error) && waveNumber < maxRetryWaves && !state.stopBatchRequested) {
+            nextWaveMap.set(record._id, record);
+          } else {
+            permanentlyFailedIds.add(record._id);
+          }
         }
-      } finally {
-        running -= 1;
-        updateBatchProgress();
-        renderRecords();
-        renderBatchResults();
       }
     }
-  };
-  await Promise.all(Array.from(
-    { length: concurrency },
-    () => checkNextRecord(),
-  ));
-  const remaining = records.length - checked - failed;
+
+    for (const record of currentWaveRecords) {
+      if (!respondedIds.has(record._id)) {
+        const resultEntry = state.batchResults.find((entry) => entry.record._id === record._id);
+        if (resultEntry) resultEntry.checking = false;
+        if (!state.stopBatchRequested && waveNumber < maxRetryWaves && !permanentlyFailedIds.has(record._id)) {
+          nextWaveMap.set(record._id, record);
+        }
+      }
+    }
+
+    if (state.batchActiveQueue.length > 0 && !state.stopBatchRequested) {
+      for (const extra of state.batchActiveQueue) {
+        nextWaveMap.set(extra._id, extra);
+      }
+      state.batchActiveQueue = [];
+      state.batchQueuedIds.clear();
+    }
+
+    cacheRecordsOrNotify();
+    if (!$('checkAllDialog').open) renderRecords();
+
+    if (state.stopBatchRequested || nextWaveMap.size === 0 || waveNumber >= maxRetryWaves) {
+      break;
+    }
+
+    waveNumber += 1;
+    currentWaveRecords = [...nextWaveMap.values()];
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  const checked = completedRecordIds.size;
+  const failed = permanentlyFailedIds.size;
+  const remaining = Math.max(0, records.length - checked - failed);
 
   state.checkingAll = false;
+  state.batchActiveQueue = [];
+  state.batchQueuedIds.clear();
+  state.batchPumpWorkers = null;
+  $('stopCheckAllButton').classList.add('hidden');
+  $('stopCheckAllButton').disabled = false;
   $('checkAllProgressText').textContent = `Finished: ${checked} checked, ${failed} failed.`;
   $('cancelCheckAllButton').disabled = false;
   $('cancelCheckAllButton').textContent = 'Close';
@@ -3862,7 +4134,8 @@ function updateNinCheckAllProgress() {
     : '';
 }
 
-function ninResultTone(stateName) {
+function ninResultTone(stateName, message = '') {
+  if (isNinFailedResponseText(message)) return 'server-unavailable';
   if (stateName === 'APPROVED') return 'approved';
   if (stateName === 'NOT_ONLINE' || stateName === 'NOT_APPROVED') return 'not-online';
   if (stateName === 'OTHER') return 'other';
@@ -3887,6 +4160,7 @@ function ninResultBadgeLabel(item) {
 
 function ninOtherGroupKey(message = '') {
   const text = String(message || '').trim();
+  if (isNinFailedResponseText(text)) return 'Retryable server failure';
   if (/inaccessiblewsdlexception/i.test(text)) return 'InaccessibleWSDLException';
   if (/http transport error.*connectexception|connection refused/i.test(text)) {
     return 'Connection refused (Transport error)';
@@ -3918,7 +4192,13 @@ function ninBatchTabs() {
     const tabKey = `OTHER_MSG::${messageKey}`;
     if (!uniqueOthers.has(tabKey)) {
       const short = messageKey.length > 34 ? `${messageKey.slice(0, 31)}…` : messageKey;
-      uniqueOthers.set(tabKey, { key: tabKey, label: short, count: 0, tone: 'other', fullTitle: item.message || messageKey });
+      uniqueOthers.set(tabKey, {
+        key: tabKey,
+        label: short,
+        count: 0,
+        tone: isNinFailedResponseText(item.message) ? 'server-unavailable' : 'other',
+        fullTitle: item.message || messageKey,
+      });
     }
     uniqueOthers.get(tabKey).count += 1;
   }
@@ -4031,15 +4311,38 @@ async function copyNinSummary() {
   }
 }
 
-function renderNinBatchResults() {
+function renderNinBatchRow(item) {
+  const tone = ninResultTone(item.state, item.message);
+  const currentStatus = recordStatus(item.record);
+  const responseMessage = item.message || 'Waiting to be checked.';
+  const isQueued = state.ninQueuedIds.has(item.record._id);
+  const isRowBusy = item.state === 'CHECKING' || isQueued;
+  const canRowRetry = item.state !== 'APPROVED';
+  return `
+    <tr data-record-id="${escapeHtml(item.record._id)}" class="batch-record-row nin-tone-${tone} status-row-${currentStatus.toLowerCase().replace(/\s+/g, '-')}">
+      <td><strong>${escapeHtml(item.record.fullName)}</strong></td>
+      <td>${escapeHtml(item.record.nin)}</td>
+      <td><p class="batch-row-response">${escapeHtml(responseMessage)}</p></td>
+      <td>
+        <div class="nin-status-cell">
+          ${statusPill(currentStatus)}
+          ${canRowRetry
+            ? `<button class="button subtle tiny nin-row-retry" type="button" data-nin-retry-row="${escapeHtml(item.record._id)}" ${isRowBusy ? 'disabled' : ''}>${item.state === 'CHECKING' ? 'Checking…' : isQueued ? 'Queued…' : isNinFailedResponseText(responseMessage) ? 'Retry failed response' : 'Retry'}</button>`
+            : ''}
+        </div>
+      </td>
+    </tr>`;
+}
+
+function renderNinBatchResults(updatedRecordId = '') {
   const container = $('ninBatchResults');
   if (!state.ninBatchResults.length) {
     container.classList.remove('hidden');
-    container.innerHTML = `
+    replaceBatchResultsContent(container, `
       <div class="batch-empty-state">
         <span aria-hidden="true">✓</span>
         <div><strong>No matching records</strong><p>No records match the selected status and registration date range.</p></div>
-      </div>`;
+      </div>`);
     return;
   }
 
@@ -4053,7 +4356,26 @@ function renderNinBatchResults() {
     ? activeItems.filter(isNinRetryableItem)
     : activeItems.filter((item) => item.state !== 'CHECKING');
 
-  container.innerHTML = `
+  if (updatedRecordId) {
+    const item = activeItems.find((entry) => entry.record._id === updatedRecordId);
+    const row = Array.from(container.querySelectorAll('.batch-table tbody tr'))
+      .find((entry) => entry.dataset.recordId === updatedRecordId);
+    if (item && row) {
+      row.outerHTML = renderNinBatchRow(item);
+      const retryButton = container.querySelector('[data-nin-retry-group]');
+      if (retryButton) {
+        retryButton.textContent = state.ninCheckingAll
+          ? 'Checking…'
+          : state.ninActiveBatchTab === 'ALL'
+            ? `Retry all incomplete (${groupRetryItems.length})`
+            : `Retry this group (${groupRetryItems.length})`;
+        retryButton.disabled = state.ninCheckingAll || !groupRetryItems.length;
+      }
+      return;
+    }
+  }
+
+  replaceBatchResultsContent(container, `
     <div class="batch-group-toolbar">
       <div class="batch-response-tabs" role="tablist" aria-label="Filter NIN check results">
         ${tabs.map((tab) => `
@@ -4075,35 +4397,19 @@ function renderNinBatchResults() {
       <table class="batch-table nin-batch-table">
         <thead><tr><th>Name</th><th>NIN</th><th>Server response</th><th>Status</th></tr></thead>
         <tbody>
-          ${activeItems.map((item) => {
-            const tone = ninResultTone(item.state);
-            const currentStatus = recordStatus(item.record);
-            const responseMessage = item.message || 'Waiting to be checked.';
-            const isQueued = state.ninQueuedIds.has(item.record._id);
-            const isRowBusy = item.state === 'CHECKING' || isQueued;
-            const canRowRetry = item.state !== 'APPROVED';
-            return `
-              <tr class="batch-record-row nin-tone-${tone} status-row-${currentStatus.toLowerCase().replace(/\s+/g, '-')}">
-                <td><strong>${escapeHtml(item.record.fullName)}</strong></td>
-                <td>${escapeHtml(item.record.nin)}</td>
-                <td><p class="batch-row-response">${escapeHtml(responseMessage)}</p></td>
-                <td>
-                  <div class="nin-status-cell">
-                    ${statusPill(currentStatus)}
-                    ${canRowRetry
-                      ? `<button class="button subtle tiny nin-row-retry" type="button" data-nin-retry-row="${escapeHtml(item.record._id)}" ${isRowBusy ? 'disabled' : ''}>${item.state === 'CHECKING' ? 'Checking…' : isQueued ? 'Queued…' : 'Retry'}</button>`
-                      : ''}
-                  </div>
-                </td>
-              </tr>`;
-          }).join('')}
+          ${activeItems.map(renderNinBatchRow).join('')}
         </tbody>
       </table>
-    </div>`;
+    </div>`);
 
   container.querySelectorAll('[data-nin-tab]').forEach((button) => {
     button.addEventListener('click', () => {
       state.ninActiveBatchTab = button.dataset.ninTab;
+      const scroller = container.querySelector('.batch-table-scroll');
+      if (scroller) {
+        scroller.scrollTop = 0;
+        scroller.scrollLeft = 0;
+      }
       renderNinBatchResults();
     });
   });
@@ -4343,7 +4649,7 @@ async function runNinBatchChecks({ retryErrorsOnly = false, targetItems = null }
         entry.ninStatus = '';
         entry.httpStatus = 0;
         entry.rawResponse = null;
-        renderNinBatchResults();
+        renderNinBatchResults(entry.record._id);
         updateNinCheckAllProgress();
 
         try {
@@ -4357,7 +4663,7 @@ async function runNinBatchChecks({ retryErrorsOnly = false, targetItems = null }
               entry.message = isRateLimit
                 ? `Rate limited (1 req/sec). Backing off & retrying (${retryNumber}/${maxRetries})…`
                 : `${reason} Retrying (${retryNumber}/${maxRetries})…`;
-              renderNinBatchResults();
+              renderNinBatchResults(entry.record._id);
             },
             () => state.ninStopRequested,
             acquireDispatchSlot,
@@ -4385,7 +4691,7 @@ async function runNinBatchChecks({ retryErrorsOnly = false, targetItems = null }
           state.records = state.records.map((item) => item._id === updatedRecord._id ? updatedRecord : item);
           state.recordsLoaded = true;
           cacheRecordsOrNotify();
-          renderRecords();
+          if (!$('ninCheckAllDialog').open) renderRecords();
         } catch (error) {
           if (error?.code === 'NIN_CHECK_STOPPED') {
             if (state.ninCaptchaPaused) {
@@ -4413,7 +4719,7 @@ async function runNinBatchChecks({ retryErrorsOnly = false, targetItems = null }
         }
 
         updateNinCaptchaControls();
-        renderNinBatchResults();
+        renderNinBatchResults(entry.record._id);
         updateNinCheckAllProgress();
       }
       if (!state.ninCaptchaPaused && nextIndex < state.ninActiveQueue.length) {
@@ -5516,6 +5822,7 @@ async function initializeApp() {
       const record = findPreVoterlistRecord(button.dataset.recordId);
       if (!record) return;
       if (button.dataset.preVoterlistAction === 'entry') beginPreVoterlistEntry(record);
+      if (button.dataset.preVoterlistAction === 'note') openPreVoterlistNote(record);
       return;
     }
     const row = event.target.closest('tr[data-record-id]');
@@ -5530,6 +5837,11 @@ async function initializeApp() {
     event.preventDefault();
     const record = findPreVoterlistRecord(row.dataset.recordId);
     if (record) openPreVoterlistDetails(record);
+  });
+  $('preVoterlistNoteForm').addEventListener('submit', (event) => void savePreVoterlistNote(event));
+  $('cancelPreVoterlistNoteButton').addEventListener('click', () => $('preVoterlistNoteDialog').close());
+  $('preVoterlistNoteDialog').addEventListener('click', (event) => {
+    if (event.target === $('preVoterlistNoteDialog')) $('preVoterlistNoteDialog').close();
   });
   $('preVoterlistEntryButton').addEventListener('click', () => {
     const record = findPreVoterlistRecord($('preVoterlistDetailsDialog').dataset.recordId);
@@ -5872,6 +6184,11 @@ async function initializeApp() {
         button.removeAttribute('aria-busy');
       }
     }
+  });
+  $('stopCheckAllButton').addEventListener('click', () => {
+    state.stopBatchRequested = true;
+    $('stopCheckAllButton').disabled = true;
+    $('checkAllProgressText').textContent = 'Stopping after current checks finish…';
   });
   $('cancelCheckAllButton').addEventListener('click', () => {
     $('checkAllDialog').close();
