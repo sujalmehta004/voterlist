@@ -16,6 +16,7 @@ const state = {
     hideVisitRecordQrLink: false,
     automaticStatusRetries: 3,
     checkAllConcurrency: 5,
+    checkAllParallelCount: 8,
   },
   checkingAll: false,
   stopBatchRequested: false,
@@ -40,6 +41,11 @@ const state = {
   ninBatchHasStarted: false,
   ninRunStartedAt: 0,
   ninCheckedDurations: [],
+  ninBatchRequestsInFlight: 0,
+  ninBatchRequestsSent: 0,
+  ninBatchResponsesCollected: 0,
+  ninBatchSuccessfulResponses: 0,
+  ninBatchRetryResponses: 0,
   ninActiveQueue: [],
   ninQueuedIds: new Set(),
   ninPumpWorkers: null,
@@ -64,6 +70,11 @@ const state = {
   recordsLoaded: false,
   editingRecordId: null,
   batchResults: [],
+  batchRequestsInFlight: 0,
+  batchRequestsSent: 0,
+  batchResponsesCollected: 0,
+  batchSuccessfulResponses: 0,
+  batchRetryResponses: 0,
   activeBatchResponseKey: '',
   registrationAnalyticsPeriod: '',
   registrationAnalyticsBatch: null,
@@ -192,6 +203,9 @@ function isValidWorkspaceSettings(settings) {
     && Number.isInteger(settings.checkAllConcurrency)
     && settings.checkAllConcurrency >= 1
     && settings.checkAllConcurrency <= 15
+    && Number.isInteger(settings.checkAllParallelCount)
+    && settings.checkAllParallelCount >= 1
+    && settings.checkAllParallelCount <= 20
     && !(settings.hideEntryTab && settings.hideOldEntryTab && settings.hideDatabaseTab);
 }
 
@@ -208,6 +222,7 @@ function normalizeWorkspaceSettings(settings) {
     hideVisitRecordQrLink: settings.hideVisitRecordQrLink ?? false,
     automaticStatusRetries: settings.automaticStatusRetries ?? 3,
     checkAllConcurrency: settings.checkAllConcurrency ?? 5,
+    checkAllParallelCount: settings.checkAllParallelCount ?? 8,
   };
   return isValidWorkspaceSettings(normalized) ? normalized : null;
 }
@@ -288,6 +303,7 @@ async function saveWorkspaceSettings(event) {
     hideVisitRecordQrLink: $('hideVisitRecordQrLink').checked,
     automaticStatusRetries: state.workspaceSettings.automaticStatusRetries,
     checkAllConcurrency: state.workspaceSettings.checkAllConcurrency,
+    checkAllParallelCount: state.workspaceSettings.checkAllParallelCount,
   };
   message.textContent = '';
   if (settings.hideEntryTab && settings.hideOldEntryTab && settings.hideDatabaseTab) {
@@ -425,6 +441,41 @@ async function saveCheckAllConcurrency(event) {
     }
     $('checkAllConcurrencyDialog').close();
     showToast(`Check All will process up to ${concurrency} records at once.`);
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function saveCheckAllParallelCount(event) {
+  event.preventDefault();
+  const parallelCount = Number($('checkAllParallelCount').value);
+  const message = $('checkAllParallelCountMessage');
+  const button = $('saveCheckAllParallelCountButton');
+  message.textContent = '';
+  if (!Number.isInteger(parallelCount) || parallelCount < 1 || parallelCount > 20) {
+    message.textContent = 'Enter a whole number from 1 to 20.';
+    return;
+  }
+
+  button.disabled = true;
+  try {
+    const result = await apiRequest('/api/workspace-settings', {
+      method: 'PUT',
+      body: JSON.stringify({ ...state.workspaceSettings, checkAllParallelCount: parallelCount }),
+    });
+    const savedSettings = normalizeWorkspaceSettings(result.settings);
+    if (!savedSettings) throw new Error('The server returned invalid parallel request settings.');
+    state.workspaceSettings = savedSettings;
+    try {
+      localStorage.setItem(WORKSPACE_SETTINGS_KEY, JSON.stringify(savedSettings));
+    } catch (error) {
+      console.error('Could not cache parallel request setting locally:', error);
+      showToast('Parallel request count was saved, but could not be cached in this browser.', true);
+    }
+    $('checkAllParallelCountDialog').close();
+    showToast(`Each Check All record will use ${parallelCount} parallel requests.`);
   } catch (error) {
     message.textContent = error.message;
   } finally {
@@ -3650,6 +3701,11 @@ function queueBatchRetries(records) {
 
 function updateCheckAllDialog(records = checkEligibleRecords(), title = 'Check incomplete records') {
   state.activeBatchResponseKey = ALL_BATCH_GROUP_KEY;
+  state.batchRequestsInFlight = 0;
+  state.batchRequestsSent = 0;
+  state.batchResponsesCollected = 0;
+  state.batchSuccessfulResponses = 0;
+  state.batchRetryResponses = 0;
   state.batchResults = records.map((record) => ({
     record,
     response: { message: 'Waiting to be checked.' },
@@ -3662,10 +3718,20 @@ function updateCheckAllDialog(records = checkEligibleRecords(), title = 'Check i
   $('checkAllProgress').value = 0;
   $('checkAllProgress').classList.add('hidden');
   $('checkAllProgressText').textContent = '';
+  updateCheckAllLiveStats();
   $('stopCheckAllButton').classList.add('hidden');
   $('stopCheckAllButton').disabled = false;
   $('cancelCheckAllButton').textContent = 'Close';
   renderBatchResults();
+}
+
+function updateCheckAllLiveStats() {
+  $('checkAllRequestsInFlight').textContent = String(state.batchRequestsInFlight);
+  $('checkAllResponsesCollected').textContent = String(state.batchResponsesCollected);
+  $('checkAllSuccessfulResponses').textContent = String(state.batchSuccessfulResponses);
+  $('checkAllRetryResponses').textContent = String(state.batchRetryResponses);
+  $('checkAllTotalRequestsSent').textContent = String(state.batchRequestsSent);
+  $('checkAllTotalResponsesReceived').textContent = String(state.batchResponsesCollected);
 }
 
 async function checkStatusBatchStream(records, { parallelCount = 8, signal, onResult }) {
@@ -3726,6 +3792,11 @@ async function runBatchChecks(records) {
   state.stopBatchRequested = false;
   state.batchActiveQueue = [];
   state.batchQueuedIds = new Set();
+  state.batchRequestsInFlight = 0;
+  state.batchRequestsSent = 0;
+  state.batchResponsesCollected = 0;
+  state.batchSuccessfulResponses = 0;
+  state.batchRetryResponses = 0;
 
   $('checkAllButton').disabled = false;
   $('checkAllButton').classList.add('is-checking');
@@ -3744,7 +3815,7 @@ async function runBatchChecks(records) {
   $('cancelCheckAllButton').disabled = false;
   $('checkAllDialog').querySelector('.dialog-close').disabled = false;
 
-  const parallelRequestsPerRecord = 8;
+  const parallelRequestsPerRecord = state.workspaceSettings.checkAllParallelCount;
   const maxRetryWaves = Math.max(20, state.workspaceSettings.automaticStatusRetries || 20);
   const completedRecordIds = new Set();
   const permanentlyFailedIds = new Set();
@@ -3755,6 +3826,7 @@ async function runBatchChecks(records) {
   const abortController = new AbortController();
 
   const updateBatchProgress = () => {
+    updateCheckAllLiveStats();
     const label = waveNumber === 0
       ? `All ${waveTotal} sent at once (${parallelRequestsPerRecord}× parallel)`
       : `Retry wave ${waveNumber}/${maxRetryWaves} (${waveTotal} sent at once)`;
@@ -3795,14 +3867,19 @@ async function runBatchChecks(records) {
         resultEntry.error = '';
       }
     }
+    state.batchRequestsInFlight += currentWaveRecords.length * parallelRequestsPerRecord;
+    state.batchRequestsSent += currentWaveRecords.length * parallelRequestsPerRecord;
     updateBatchProgress();
     renderBatchResults();
 
     const handleStreamItem = (item) => {
       const record = waveRecordsById.get(item.recordId);
-      if (!record) return;
+      if (!record || respondedIds.has(record._id)) return;
       respondedIds.add(record._id);
       waveDone += 1;
+      state.batchRequestsInFlight = Math.max(0, state.batchRequestsInFlight - parallelRequestsPerRecord);
+      state.batchResponsesCollected += 1;
+      if (waveNumber > 0) state.batchRetryResponses += 1;
       const resultEntry = state.batchResults.find((entry) => entry.record._id === record._id);
       if (resultEntry) resultEntry.checking = false;
 
@@ -3836,6 +3913,7 @@ async function runBatchChecks(records) {
         } else if (unavailable || !hasMessage) {
           permanentlyFailedIds.add(record._id);
         } else {
+          state.batchSuccessfulResponses += 1;
           completedRecordIds.add(record._id);
           permanentlyFailedIds.delete(record._id);
         }
@@ -3872,6 +3950,7 @@ async function runBatchChecks(records) {
 
     for (const record of currentWaveRecords) {
       if (!respondedIds.has(record._id)) {
+        state.batchRequestsInFlight = Math.max(0, state.batchRequestsInFlight - parallelRequestsPerRecord);
         const resultEntry = state.batchResults.find((entry) => entry.record._id === record._id);
         if (resultEntry) resultEntry.checking = false;
         if (!state.stopBatchRequested && waveNumber < maxRetryWaves && !permanentlyFailedIds.has(record._id)) {
@@ -3879,6 +3958,7 @@ async function runBatchChecks(records) {
         }
       }
     }
+    updateCheckAllLiveStats();
 
     if (state.batchActiveQueue.length > 0 && !state.stopBatchRequested) {
       for (const extra of state.batchActiveQueue) {
@@ -4017,10 +4097,37 @@ async function checkNinWithRetries(
       throw error;
     }
     try {
-      return await apiRequest('/api/nin-check', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      const isBatchRequest = state.ninCheckingAll;
+      if (isBatchRequest) {
+        state.ninBatchRequestsSent += 1;
+        state.ninBatchRequestsInFlight += 1;
+        updateNinBatchLiveStats();
+      }
+      try {
+        const result = await apiRequest('/api/nin-check', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (isBatchRequest) {
+          state.ninBatchResponsesCollected += 1;
+          if (!result.retryable && ['APPROVED', 'NOT_ONLINE', 'NOT_APPROVED', 'OTHER'].includes(result.classification)) {
+            state.ninBatchSuccessfulResponses += 1;
+          }
+          if (attempt > 0) state.ninBatchRetryResponses += 1;
+        }
+        return result;
+      } catch (error) {
+        if (isBatchRequest && error?.response) {
+          state.ninBatchResponsesCollected += 1;
+          if (attempt > 0) state.ninBatchRetryResponses += 1;
+        }
+        throw error;
+      } finally {
+        if (isBatchRequest) {
+          state.ninBatchRequestsInFlight = Math.max(0, state.ninBatchRequestsInFlight - 1);
+          updateNinBatchLiveStats();
+        }
+      }
     } catch (error) {
       lastError = error;
       if (error?.response?.captchaInvalid || !isNinRetryableError(error) || attempt >= maxRetries || shouldStop()) {
@@ -4132,6 +4239,15 @@ function updateNinCheckAllProgress() {
   $('ninCheckAllProgressText').textContent = state.ninBatchHasStarted || completed > 0
     ? parts.join(' · ')
     : '';
+}
+
+function updateNinBatchLiveStats() {
+  $('ninCheckAllRequestsInFlight').textContent = String(state.ninBatchRequestsInFlight);
+  $('ninCheckAllResponsesCollected').textContent = String(state.ninBatchResponsesCollected);
+  $('ninCheckAllSuccessfulResponses').textContent = String(state.ninBatchSuccessfulResponses);
+  $('ninCheckAllRetryResponses').textContent = String(state.ninBatchRetryResponses);
+  $('ninCheckAllTotalRequestsSent').textContent = String(state.ninBatchRequestsSent);
+  $('ninCheckAllTotalResponsesReceived').textContent = String(state.ninBatchResponsesCollected);
 }
 
 function ninResultTone(stateName, message = '') {
@@ -4524,6 +4640,12 @@ async function openNinCheckAllSession() {
     state.ninCaptchaUses = 0;
     state.ninRunStartedAt = 0;
     state.ninCheckedDurations = [];
+    state.ninBatchRequestsInFlight = 0;
+    state.ninBatchRequestsSent = 0;
+    state.ninBatchResponsesCollected = 0;
+    state.ninBatchSuccessfulResponses = 0;
+    state.ninBatchRetryResponses = 0;
+    updateNinBatchLiveStats();
 
     $('ninCheckAllTitle').textContent = `Check NIN online status · ${statusLabels[status]}${rangeLabel}${tableDateLabel}`;
     setNinCaptchaNotice('');
@@ -5661,12 +5783,18 @@ async function initializeApp() {
     $('checkAllConcurrencyMessage').textContent = '';
     $('checkAllConcurrencyDialog').showModal();
   });
+  $('openCheckAllParallelCountButton').addEventListener('click', () => {
+    $('checkAllParallelCount').value = String(state.workspaceSettings.checkAllParallelCount);
+    $('checkAllParallelCountMessage').textContent = '';
+    $('checkAllParallelCountDialog').showModal();
+  });
   $('workspacePasswordForm').addEventListener('submit', verifyWorkspaceAdminPassword);
   $('settingsSignOutButton').addEventListener('click', () => void signOutFromSettings());
   $('recordColumnsOptions').addEventListener('click', saveColumnSettings);
   $('workspaceSettingsForm').addEventListener('submit', saveWorkspaceSettings);
   $('retrySettingsForm').addEventListener('submit', saveRetrySettings);
   $('checkAllConcurrencyForm').addEventListener('submit', saveCheckAllConcurrency);
+  $('checkAllParallelCountForm').addEventListener('submit', saveCheckAllParallelCount);
   $('passwordForm').addEventListener('submit', handlePasswordChange);
   $('passwordForm').querySelectorAll('[data-password-toggle]').forEach((toggle) => {
     toggle.addEventListener('click', () => {
@@ -5689,6 +5817,7 @@ async function initializeApp() {
   $('cancelWorkspaceSettingsButton').addEventListener('click', () => $('workspaceSettingsDialog').close());
   $('cancelRetrySettingsButton').addEventListener('click', () => $('retrySettingsDialog').close());
   $('cancelCheckAllConcurrencyButton').addEventListener('click', () => $('checkAllConcurrencyDialog').close());
+  $('cancelCheckAllParallelCountButton').addEventListener('click', () => $('checkAllParallelCountDialog').close());
   document.querySelectorAll('[data-settings-back]').forEach((button) => {
     button.addEventListener('click', () => {
       const dialog = button.closest('dialog');

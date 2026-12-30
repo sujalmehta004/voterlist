@@ -8,6 +8,7 @@ const {
   setSessionCookie,
 } = require('../lib/auth');
 const Config = require('../lib/models/Config');
+const VoterlistConfig = require('../lib/models/VoterlistConfig');
 const VoterlistData = require('../lib/models/VoterlistData');
 const VoterlistHistory = require('../lib/models/VoterlistHistory');
 const authApi = require('../api/auth');
@@ -815,6 +816,7 @@ test('workspace settings require valid visibility values and keep one tab visibl
         hideVisitRecordQrLink: false,
         automaticStatusRetries: 3,
         checkAllConcurrency: 5,
+        checkAllParallelCount: 8,
       },
     };
 
@@ -835,10 +837,11 @@ test('workspace settings require valid visibility values and keep one tab visibl
         hideVisitRecordQrLink: false,
         automaticStatusRetries: 3,
         checkAllConcurrency: 5,
+        checkAllParallelCount: 8,
       },
     });
     assert.equal(invalidValues.statusCode, 400);
-    assert.match(invalidValues.body.error, /visibility, automatic retry, or Check All concurrency settings/i);
+    assert.match(invalidValues.body.error, /visibility, automatic retry, or Check All request settings/i);
 
     for (const automaticStatusRetries of [0, 16, 1.5, '3']) {
       const invalidRetryCount = await invoke(workspaceSettingsApi, {
@@ -854,6 +857,7 @@ test('workspace settings require valid visibility values and keep one tab visibl
           hideVisitRecordQrLink: false,
           automaticStatusRetries,
           checkAllConcurrency: 5,
+          checkAllParallelCount: 8,
         },
       });
       assert.equal(invalidRetryCount.statusCode, 400);
@@ -873,11 +877,82 @@ test('workspace settings require valid visibility values and keep one tab visibl
           hideVisitRecordQrLink: false,
           automaticStatusRetries: 3,
           checkAllConcurrency,
+          checkAllParallelCount: 8,
         },
       });
       assert.equal(invalidConcurrency.statusCode, 400);
     }
+
+    for (const checkAllParallelCount of [0, 21, 1.5, '8']) {
+      const invalidParallelCount = await invoke(workspaceSettingsApi, {
+        ...request,
+        body: {
+          hideEntryTab: false,
+          hideOldEntryTab: false,
+          hideDatabaseTab: false,
+          hidePrintMultipleButton: false,
+          hideSinglePrintButton: false,
+          hideDeleteMultipleButton: false,
+          hideRecordDeleteButton: false,
+          hideVisitRecordQrLink: false,
+          automaticStatusRetries: 3,
+          checkAllConcurrency: 5,
+          checkAllParallelCount,
+        },
+      });
+      assert.equal(invalidParallelCount.statusCode, 400);
+    }
   });
+});
+
+test('workspace settings persist and return Check All parallel request count', async () => {
+  process.env.VOTERLIST_SESSION_SECRET = 'test-secret-value-that-is-at-least-thirty-two-characters';
+  const cookieResponse = mockResponse();
+  setSessionCookie(cookieResponse, createSession());
+  const cookie = cookieResponse.headers['Set-Cookie'].split(';')[0];
+  const originalFindOneAndUpdate = VoterlistConfig.findOneAndUpdate;
+  const storedSettings = {
+    hideEntryTab: false,
+    hideOldEntryTab: false,
+    hideDatabaseTab: false,
+    hidePrintMultipleButton: false,
+    hideSinglePrintButton: false,
+    hideDeleteMultipleButton: false,
+    hideRecordDeleteButton: false,
+    hideVisitRecordQrLink: false,
+    automaticStatusRetries: 3,
+    checkAllConcurrency: 5,
+    checkAllParallelCount: 8,
+  };
+  VoterlistConfig.findOneAndUpdate = (_filter, update) => ({
+    async lean() {
+      Object.assign(storedSettings, update.$set || {});
+      return { key: 'default', ...storedSettings };
+    },
+  });
+
+  try {
+    await withSessionDatabase(async () => {
+      const saved = await invoke(workspaceSettingsApi, {
+        method: 'PUT',
+        url: '/api/workspace-settings',
+        headers: { cookie },
+        body: { ...storedSettings, checkAllParallelCount: 12 },
+      });
+      assert.equal(saved.statusCode, 200);
+      assert.equal(storedSettings.checkAllParallelCount, 12);
+
+      const synced = await invoke(workspaceSettingsApi, {
+        method: 'GET',
+        url: '/api/workspace-settings',
+        headers: { cookie },
+      });
+      assert.equal(synced.statusCode, 200);
+      assert.equal(synced.body.settings.checkAllParallelCount, 12);
+    });
+  } finally {
+    VoterlistConfig.findOneAndUpdate = originalFindOneAndUpdate;
+  }
 });
 
 test('workspace settings password verification requires a password', async () => {

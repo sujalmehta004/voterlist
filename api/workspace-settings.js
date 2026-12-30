@@ -20,6 +20,9 @@ function getWorkspaceSettings(config) {
     checkAllConcurrency: Number.isInteger(config?.checkAllConcurrency)
       ? config.checkAllConcurrency
       : 5,
+    checkAllParallelCount: Number.isInteger(config?.checkAllParallelCount)
+      ? config.checkAllParallelCount
+      : 8,
   };
 }
 
@@ -52,8 +55,11 @@ module.exports = async function workspaceSettings(req, res) {
         || body.automaticStatusRetries > 15
         || !Number.isInteger(body.checkAllConcurrency)
         || body.checkAllConcurrency < 1
-        || body.checkAllConcurrency > 15) {
-        return sendJson(res, 400, { error: 'Workspace visibility, automatic retry, or Check All concurrency settings are invalid.' });
+        || body.checkAllConcurrency > 15
+        || !Number.isInteger(body.checkAllParallelCount)
+        || body.checkAllParallelCount < 1
+        || body.checkAllParallelCount > 20) {
+        return sendJson(res, 400, { error: 'Workspace visibility, automatic retry, or Check All request settings are invalid.' });
       }
       if (body.hideEntryTab && body.hideOldEntryTab && body.hideDatabaseTab) {
         return sendJson(res, 400, { error: 'At least one workspace tab must remain visible.' });
@@ -99,6 +105,7 @@ module.exports = async function workspaceSettings(req, res) {
           hideVisitRecordQrLink: body.hideVisitRecordQrLink,
           automaticStatusRetries: body.automaticStatusRetries,
           checkAllConcurrency: body.checkAllConcurrency,
+          checkAllParallelCount: body.checkAllParallelCount,
         },
         $setOnInsert: { key: 'default' },
       },

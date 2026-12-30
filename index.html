@@ -536,6 +536,16 @@
       <button class="dialog-close" type="submit" aria-label="Close">×</button>
     </form>
     <h2 id="checkAllTitle">Check incomplete records</h2>
+    <div class="batch-live-stats" aria-live="polite">
+      <span>Requests in progress <strong id="checkAllRequestsInFlight">0</strong></span>
+      <span>Responses collected <strong id="checkAllResponsesCollected">0</strong></span>
+      <span>Successful responses <strong id="checkAllSuccessfulResponses">0</strong></span>
+      <span>Retry responses <strong id="checkAllRetryResponses">0</strong></span>
+      <div class="batch-live-totals" aria-label="Request totals">
+        <span>Total requests sent <strong id="checkAllTotalRequestsSent">0</strong></span>
+        <span>Total responses received <strong id="checkAllTotalResponsesReceived">0</strong></span>
+      </div>
+    </div>
     <progress id="checkAllProgress" class="hidden" max="1" value="0"></progress>
     <p id="checkAllProgressText" class="small-text muted"></p>
     <div id="batchResults" class="batch-results hidden"></div>
@@ -637,6 +647,16 @@
       <button id="stopNinCheckAllButton" class="button subtle nin-stop-button hidden" type="button">Stop</button>
     </section>
     <p id="ninCaptchaNotice" class="nin-captcha-notice is-info hidden" role="status"></p>
+    <div class="batch-live-stats nin-batch-live-stats" aria-live="polite">
+      <span>Requests in progress <strong id="ninCheckAllRequestsInFlight">0</strong></span>
+      <span>Responses collected <strong id="ninCheckAllResponsesCollected">0</strong></span>
+      <span>Successful responses <strong id="ninCheckAllSuccessfulResponses">0</strong></span>
+      <span>Retry responses <strong id="ninCheckAllRetryResponses">0</strong></span>
+      <div class="batch-live-totals" aria-label="Request totals">
+        <span>Total requests sent <strong id="ninCheckAllTotalRequestsSent">0</strong></span>
+        <span>Total responses received <strong id="ninCheckAllTotalResponsesReceived">0</strong></span>
+      </div>
+    </div>
     <progress id="ninCheckAllProgress" class="hidden" max="1" value="0"></progress>
     <p id="ninCheckAllProgressText" class="small-text muted nin-progress-text"></p>
     <div id="ninBatchResults" class="batch-results hidden"></div>
@@ -826,6 +846,11 @@
         <button id="openCheckAllConcurrencyButton" class="button subtle" type="button">Request limit</button>
       </section>
       <section class="settings-section">
+        <h3>Parallel requests per record</h3>
+        <p class="muted small-text">Choose how many voterlist requests are sent in parallel for each record during Check All.</p>
+        <button id="openCheckAllParallelCountButton" class="button subtle" type="button">Parallel request count</button>
+      </section>
+      <section class="settings-section">
         <h3>Sign out</h3>
         <p class="muted small-text">End this admin session on this device.</p>
         <button id="settingsSignOutButton" class="button subtle" type="button">Sign out</button>
@@ -924,6 +949,27 @@
       <div class="dialog-actions">
         <button id="cancelCheckAllConcurrencyButton" class="button subtle" type="button">Cancel</button>
         <button id="saveCheckAllConcurrencyButton" class="button primary" type="submit">Save request limit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="checkAllParallelCountDialog" class="check-dialog settings-dialog settings-flow-dialog">
+    <button class="settings-back-button" type="button" data-settings-back>← Back to settings</button>
+    <form method="dialog" class="dialog-close-form">
+      <button class="dialog-close" type="submit" aria-label="Close">×</button>
+    </form>
+    <p class="eyebrow">STATUS CHECK SETTINGS</p>
+    <h2>Parallel requests per record</h2>
+    <p class="muted small-text">Choose how many voterlist requests Check All sends in parallel for each record. Higher values can increase load on the voter portal.</p>
+    <form id="checkAllParallelCountForm" class="settings-form">
+      <div class="field">
+        <label for="checkAllParallelCount">Parallel requests per record (1–20)</label>
+        <input id="checkAllParallelCount" type="number" min="1" max="20" step="1" required />
+      </div>
+      <p id="checkAllParallelCountMessage" class="message" role="status"></p>
+      <div class="dialog-actions">
+        <button id="cancelCheckAllParallelCountButton" class="button subtle" type="button">Cancel</button>
+        <button id="saveCheckAllParallelCountButton" class="button primary" type="submit">Save parallel count</button>
       </div>
     </form>
   </dialog>
