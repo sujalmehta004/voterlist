@@ -10,13 +10,14 @@ const {
   acquireNinUpstreamSlot,
   extendNinUpstreamBackoff,
   isRateLimitedResponse,
+  isTransientPortalBodyError,
   classifyNinStatusResponse,
   formatNinNetworkError,
   extractNinPortalMessage,
 } = require('../lib/nin-check');
 
-const MAX_UPSTREAM_RATE_LIMIT_RETRIES = 2;
-const RATE_LIMIT_BACKOFF_MS = [2800, 4200];
+const MAX_UPSTREAM_RATE_LIMIT_RETRIES = 4;
+const RATE_LIMIT_BACKOFF_MS = [1200, 1600, 2200, 2800];
 
 module.exports = async function ninCheck(req, res) {
   try {
@@ -57,14 +58,23 @@ module.exports = async function ninCheck(req, res) {
     if (captchaCookies) upstreamHeaders.Cookie = captchaCookies;
 
     let upstream = null;
+    let networkRetried = false;
+    let transientBodyRetried = false;
     for (let attempt = 0; attempt <= MAX_UPSTREAM_RATE_LIMIT_RETRIES; attempt += 1) {
       await acquireNinUpstreamSlot();
       try {
         upstream = await requestNinPortal(
           `${NIN_STATUS_BASE_URL}${encodeURIComponent(nin)}`,
-          { headers: upstreamHeaders, timeout: 25000 },
+          { headers: upstreamHeaders, timeout: 45000 },
         );
       } catch (error) {
+        const code = String(error?.code || '').toUpperCase();
+        const isTransient = ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ESOCKETTIMEDOUT'].includes(code);
+        if (isTransient && !networkRetried) {
+          networkRetried = true;
+          extendNinUpstreamBackoff(1200);
+          continue;
+        }
         console.error('NIN portal upstream request failed:', error.code || 'ERROR', error.message);
         return sendJson(res, 502, {
           error: formatNinNetworkError(error, 'NIN portal server'),
@@ -72,22 +82,29 @@ module.exports = async function ninCheck(req, res) {
         });
       }
 
-      if (!isRateLimitedResponse(upstream.status, upstream.json ?? upstream.text, upstream.text)) {
-        break;
+      if (isRateLimitedResponse(upstream.status, upstream.json ?? upstream.text, upstream.text)) {
+        const backoffMs = RATE_LIMIT_BACKOFF_MS[attempt] || 2800;
+        extendNinUpstreamBackoff(backoffMs);
+        if (attempt === MAX_UPSTREAM_RATE_LIMIT_RETRIES) {
+          const rateMessage = extractNinPortalMessage(upstream.json ?? upstream.text, upstream.text)
+            || 'Too many requests - 1 requests/1 seconds allowed.';
+          return sendJson(res, 429, {
+            error: rateMessage,
+            rateLimited: true,
+            retryAfterMs: backoffMs,
+            httpStatus: upstream.status || 429,
+          });
+        }
+        continue;
       }
 
-      const backoffMs = RATE_LIMIT_BACKOFF_MS[attempt] || 4200;
-      extendNinUpstreamBackoff(backoffMs);
-      if (attempt === MAX_UPSTREAM_RATE_LIMIT_RETRIES) {
-        const rateMessage = extractNinPortalMessage(upstream.json ?? upstream.text, upstream.text)
-          || 'Too many requests - 1 requests/1 seconds allowed.';
-        return sendJson(res, 429, {
-          error: rateMessage,
-          rateLimited: true,
-          retryAfterMs: backoffMs,
-          httpStatus: upstream.status || 429,
-        });
+      if (!transientBodyRetried && isTransientPortalBodyError(upstream.json ?? upstream.text, upstream.text)) {
+        transientBodyRetried = true;
+        extendNinUpstreamBackoff(1200);
+        continue;
       }
+
+      break;
     }
 
     const classified = classifyNinStatusResponse({
@@ -110,22 +127,58 @@ module.exports = async function ninCheck(req, res) {
     let updatedRecord = record;
     const previousStatus = record.status;
     let statusAutoUpdated = false;
+    const updateFields = {};
+    const changes = [];
+
     if (classified.shouldAutoUpdate && classified.nextStatus !== record.status) {
+      updateFields.status = classified.nextStatus;
+      statusAutoUpdated = true;
+      changes.push({
+        field: 'status',
+        before: previousStatus,
+        after: classified.nextStatus,
+      });
+    }
+
+    if (classified.shouldSetAlertAndNotes && classified.message) {
+      const nextAlert = String(classified.message).trim().slice(0, 1000);
+      if (nextAlert && String(record.alertMessage || '') !== nextAlert) {
+        updateFields.alertMessage = nextAlert;
+        changes.push({
+          field: 'alertMessage',
+          before: record.alertMessage || '',
+          after: nextAlert,
+        });
+      }
+      const existingNotes = String(record.notes || '').trim();
+      const nextNotes = !existingNotes
+        ? nextAlert.slice(0, 2000)
+        : existingNotes.includes(nextAlert)
+          ? existingNotes
+          : `${existingNotes}\n\n${nextAlert}`.slice(0, 2000);
+      if (nextNotes !== String(record.notes || '')) {
+        updateFields.notes = nextNotes;
+        changes.push({
+          field: 'notes',
+          before: record.notes || '',
+          after: nextNotes,
+        });
+      }
+    }
+
+    if (Object.keys(updateFields).length > 0) {
       const saved = await VoterlistData.findOneAndUpdate(
         { _id: record._id },
-        { $set: { status: classified.nextStatus } },
+        { $set: updateFields },
         { new: true, runValidators: true },
       );
       if (!saved) {
         return sendJson(res, 404, { error: 'The voterlist record no longer exists.' });
       }
       updatedRecord = saved;
-      statusAutoUpdated = true;
-      await saveRecordUpdate(saved._id, [{
-        field: 'status',
-        before: previousStatus,
-        after: classified.nextStatus,
-      }]);
+      if (changes.length) {
+        await saveRecordUpdate(saved._id, changes);
+      }
     }
 
     const historyResponse = {

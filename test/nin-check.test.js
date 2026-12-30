@@ -7,6 +7,7 @@ const {
   classifyNinStatusResponse,
   isCaptchaInvalidResponse,
   isRateLimitedResponse,
+  isTransientPortalBodyError,
   formatNinNetworkError,
   NIN_PORTAL_CA_BUNDLE,
 } = require('../lib/nin-check');
@@ -70,7 +71,7 @@ test('classifies Citizen Not Found 404 response as NOT_ONLINE without forcing st
   assert.equal(fromNotOnline.captchaInvalid, false);
   assert.equal(fromNotOnline.shouldAutoUpdate, false);
   assert.equal(fromNotOnline.nextStatus, 'NOT ONLINE');
-  assert.equal(fromNotOnline.message, 'The server sent HTTP status code 404: Citizen Not Found');
+  assert.equal(fromNotOnline.message, 'Citizen Not Found');
 
   const fromPending = classifyNinStatusResponse({
     httpStatus: 404,
@@ -147,6 +148,12 @@ test('detects invalid or expired captcha responses accurately', () => {
   assert.equal(classified.shouldAutoUpdate, false);
 });
 
+test('detects transient portal transport and WSDL errors for automatic retry', () => {
+  assert.equal(isTransientPortalBodyError({ message: 'HTTP transport error: java.net.ConnectException: Connection refused' }), true);
+  assert.equal(isTransientPortalBodyError({ message: '2 counts of InaccessibleWSDLException.' }), true);
+  assert.equal(isTransientPortalBodyError({ message: 'Citizen Not Found' }), false);
+});
+
 test('detects rate-limit 429 responses cleanly', () => {
   assert.equal(isRateLimitedResponse(429, { message: 'Too many requests - 1 requests/1 seconds allowed.' }), true);
   assert.equal(isRateLimitedResponse(200, { message: 'Too many requests - 1 requests/1 seconds allowed.' }), true);
@@ -197,6 +204,18 @@ test('classifies other unexpected responses as OTHER without changing status', (
   assert.equal(missingParams.classification, 'OTHER');
   assert.equal(missingParams.captchaInvalid, false);
   assert.equal(missingParams.shouldAutoUpdate, false);
+  assert.equal(missingParams.message, 'Missing or Invalid Input Parameters');
+
+  const notApprovedMessage = 'Your application has been NOT_APPROVED. If you have submitted another application before this one, it might be due to that. In such a case, please use the old RSN or NIN. Otherwise, please contact the nearest District Administration Office, Area Administration Office, or local authority.';
+  const notApproved = classifyNinStatusResponse({
+    httpStatus: 200,
+    body: { applicationStatus: 'NOT_APPROVED', message: notApprovedMessage },
+    currentStatus: 'NOT ONLINE',
+  });
+  assert.equal(notApproved.classification, 'NOT_APPROVED');
+  assert.equal(notApproved.shouldSetAlertAndNotes, true);
+  assert.equal(notApproved.shouldAutoUpdate, false);
+  assert.equal(notApproved.message, notApprovedMessage);
 });
 
 test('NIN API endpoints reject unauthenticated requests', async () => {

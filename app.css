@@ -198,6 +198,17 @@ input[readonly] { background: #f2f6f6; color: #586c76; }
 .check-record-action.is-checking svg { animation: check-spin .8s linear infinite; }
 .check-record-action.is-checked { color: #23633b; background: #e8f5e9; border-color: #a5d6a7; }
 .check-record-action.is-checked:hover, .check-record-action.is-checked:focus-visible { color: #174b2d; background: #d9efdc; border-color: #81c784; }
+.check-nin-action { position: relative; isolation: isolate; width: 88px; min-width: 88px; gap: 6px; color: #fff; background: linear-gradient(135deg, #14532d, #15803d); border-color: #166534; white-space: nowrap; }
+.check-nin-action:hover, .check-nin-action:focus-visible { background: linear-gradient(135deg, #0f3f22, #166534); border-color: #14532d; }
+.check-nin-action svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.check-nin-action.is-checking { animation: nin-check-glow 1.6s ease-in-out infinite; }
+.check-nin-action.is-checking::after { position: absolute; z-index: -1; inset: -3px; border: 2px solid rgba(21, 128, 61, .34); border-radius: 10px; content: ""; animation: check-all-ring 1.3s ease-out infinite; }
+.check-nin-action.is-checking svg { animation: check-spin .8s linear infinite; }
+.check-nin-action.is-checked { color: #166534; background: #dcfce7; border-color: #86efac; }
+.check-nin-action.is-checked:hover, .check-nin-action.is-checked:focus-visible { color: #14532d; background: #bbf7d0; border-color: #4ade80; }
+.nin-single-captcha-bar { margin-bottom: 10px; padding: 10px 12px; border: 1px solid #d7e3ee; border-radius: 10px; background: #f8fbfc; }
+.nin-single-captcha-bar + .nin-captcha-notice { margin-top: 0; margin-bottom: 12px; }
+.nin-single-result-loc { margin: 6px 0 0; padding-top: 6px; border-top: 1px dashed rgba(23, 43, 58, .16); font-size: 11px; line-height: 1.45; opacity: .9; }
 .status-check-response-dialog [data-retry-check].is-retrying,
 .status-check-response-dialog #retryUnavailableChecksButton.is-retrying { position: relative; padding-right: 34px; }
 .status-check-response-dialog [data-retry-check].is-retrying::after,
@@ -568,7 +579,8 @@ html:has(#preVoterlistDetailsDialog[open]), body:has(#preVoterlistDetailsDialog[
   .nin-check-all-action.is-checking, .nin-check-all-action.is-checking::after, .nin-check-all-action.is-checking svg,
   .nin-captcha-refresh.is-loading svg,
   .check-record-action.is-checking, .check-record-action.is-checking::after,
-  .check-record-action.is-checking svg, .toolbar-tool-action.is-activated,
+  .check-record-action.is-checking svg, .check-nin-action.is-checking,
+  .check-nin-action.is-checking::after, .check-nin-action.is-checking svg, .toolbar-tool-action.is-activated,
   .toolbar-tool-action.is-working svg,
   .registration-analytics-row.is-checking,
   .registration-analytics-batch-action.is-checking,

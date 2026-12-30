@@ -484,6 +484,7 @@
     <textarea id="recordAlertMessage" rows="4" maxlength="1000" placeholder="Enter the message shown at the top of the selected QR verification page"></textarea>
     <p class="muted small-text">The alert appears at the top of the public QR page. Leave it empty to clear the alert.</p>
     <div class="dialog-actions">
+      <button id="removeRecordAlertButton" class="button delete-record-action hidden" type="button">Remove alert</button>
       <button id="cancelRecordAlertButton" class="button subtle" type="button">Cancel</button>
       <button id="saveRecordAlertsButton" class="button primary" type="button">Save alert</button>
     </div>
@@ -695,6 +696,35 @@
     <div class="dialog-actions">
       <button id="retryUnavailableChecksButton" class="button primary hidden" type="button">Retry all NID/NIN server-unavailable checks</button>
       <button id="closeStatusCheckResponseButton" class="button subtle" type="button">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="ninStatusCheckResponseDialog" class="record-details-dialog status-check-response-dialog">
+    <form method="dialog" class="dialog-close-form">
+      <button class="dialog-close" type="submit" aria-label="Close">×</button>
+    </form>
+    <p class="eyebrow nin-eyebrow">NIN PORTAL STATUS CHECK</p>
+    <h2 id="ninStatusCheckResponseTitle">NIN check response</h2>
+    <p id="ninStatusCheckRecordSummary" class="status-check-record-summary"></p>
+    <div id="ninSingleCaptchaPrompt" class="nin-captcha-bar nin-single-captcha-bar hidden" aria-label="NIN captcha verification">
+      <div class="nin-captcha-image-wrap">
+        <img id="ninSingleCaptchaImage" class="nin-captcha-image hidden" alt="NIN portal captcha" />
+        <div id="ninSingleCaptchaPlaceholder" class="nin-captcha-placeholder">Loading captcha…</div>
+      </div>
+      <button id="refreshNinSingleCaptchaButton" class="button subtle nin-captcha-refresh" type="button" aria-label="Refresh captcha" title="Refresh captcha">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4.9 9a7 7 0 0 1 12-2L20 12M4 17v-5h5m10.1 3a7 7 0 0 1-12 2L4 12"/></svg>
+        <span>Refresh</span>
+      </button>
+      <form id="ninSingleCaptchaForm" class="nin-captcha-form" autocomplete="off">
+        <label class="sr-only" for="ninSingleCaptchaInput">Enter captcha code</label>
+        <input id="ninSingleCaptchaInput" type="text" placeholder="Enter captcha code" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="32" />
+        <button id="submitNinSingleCaptchaButton" class="button primary nin-start-button" type="submit" disabled>Verify &amp; Check</button>
+      </form>
+    </div>
+    <p id="ninSingleCaptchaNotice" class="nin-captcha-notice is-warning hidden" role="status"></p>
+    <div id="latestNinCheckResponseContent" class="individual-check-results"></div>
+    <div class="dialog-actions">
+      <button id="closeNinStatusCheckResponseButton" class="button subtle" type="button">Close</button>
     </div>
   </dialog>
 
