@@ -121,6 +121,14 @@ function matchesDateRange(record, fromDate, toDate) {
   return (!fromDate || dateKey >= fromDate) && (!toDate || dateKey <= toDate);
 }
 
+function matchesFieldDateRange(record, field, fromDate, toDate) {
+  if (!fromDate && !toDate) return true;
+  const recordDate = registrationDateParts(record[field]);
+  if (!recordDate) return false;
+  const dateKey = `${recordDate.year}-${String(recordDate.month + 1).padStart(2, '0')}-${String(recordDate.day).padStart(2, '0')}`;
+  return (!fromDate || dateKey >= fromDate) && (!toDate || dateKey <= toDate);
+}
+
 function formatNin(value) {
   const digits = String(value || '').replace(/\D/g, '').slice(0, 10);
   return digits.match(/.{1,3}/g)?.join('-') || '';
@@ -457,6 +465,10 @@ async function softRefresh() {
     $('updatedDatePeriod').value = 'ALL';
     $('registrationDateFilter').value = '';
     $('updatedDateFilter').value = '';
+    $('registrationDateFromFilter').value = '';
+    $('registrationDateToFilter').value = '';
+    $('updatedDateFromFilter').value = '';
+    $('updatedDateToFilter').value = '';
     $('registrationSort').value = 'NEWEST';
     state.selectedStatusFilter = 'NOT DONE';
     state.showAlertRecordsOnly = false;
@@ -1312,6 +1324,10 @@ function visibleRecords() {
   const updatedDatePeriod = $('updatedDatePeriod').value;
   const registrationDate = $('registrationDateFilter').value;
   const updatedDate = $('updatedDateFilter').value;
+  const registrationDateFrom = $('registrationDateFromFilter').value;
+  const registrationDateTo = $('registrationDateToFilter').value;
+  const updatedDateFrom = $('updatedDateFromFilter').value;
+  const updatedDateTo = $('updatedDateToFilter').value;
   const records = state.records.filter((record) => {
     const status = recordStatus(record);
     const matchesStatus = state.selectedStatusFilter === 'IN PROGRESS'
@@ -1326,7 +1342,9 @@ function visibleRecords() {
       && matchesDatePeriod(record, datePeriod)
       && matchesDatePeriod(record, updatedDatePeriod, 'updatedAt')
       && matchesExactDate(record, 'createdAt', registrationDate)
-      && matchesExactDate(record, 'updatedAt', updatedDate);
+      && matchesExactDate(record, 'updatedAt', updatedDate)
+      && matchesFieldDateRange(record, 'createdAt', registrationDateFrom, registrationDateTo)
+      && matchesFieldDateRange(record, 'updatedAt', updatedDateFrom, updatedDateTo);
   });
   const direction = $('registrationSort')?.value === 'OLDEST' ? 1 : -1;
   return records.sort((left, right) => {
@@ -1345,6 +1363,10 @@ function updateDateFilterCounts() {
   const updatedDatePeriod = $('updatedDatePeriod').value;
   const registrationDate = $('registrationDateFilter').value;
   const updatedDate = $('updatedDateFilter').value;
+  const registrationDateFrom = $('registrationDateFromFilter').value;
+  const registrationDateTo = $('registrationDateToFilter').value;
+  const updatedDateFrom = $('updatedDateFromFilter').value;
+  const updatedDateTo = $('updatedDateToFilter').value;
   const baseRecords = state.records.filter((record) => {
     const status = recordStatus(record);
     const matchesStatus = state.selectedStatusFilter === 'IN PROGRESS'
@@ -1358,20 +1380,27 @@ function updateDateFilterCounts() {
   const registrationCount = baseRecords.filter((record) => (
     matchesDatePeriod(record, datePeriod)
     && matchesExactDate(record, 'createdAt', registrationDate)
+    && matchesFieldDateRange(record, 'createdAt', registrationDateFrom, registrationDateTo)
   )).length;
   const updatedCount = baseRecords.filter((record) => (
     matchesDatePeriod(record, datePeriod)
     && matchesDatePeriod(record, updatedDatePeriod, 'updatedAt')
     && matchesExactDate(record, 'createdAt', registrationDate)
     && matchesExactDate(record, 'updatedAt', updatedDate)
+    && matchesFieldDateRange(record, 'createdAt', registrationDateFrom, registrationDateTo)
+    && matchesFieldDateRange(record, 'updatedAt', updatedDateFrom, updatedDateTo)
   )).length;
   $('registrationDateFilterCount').textContent = String(registrationCount);
   $('updatedDateFilterCount').textContent = String(updatedCount);
-  $('registrationDateFilterLabel').textContent = dateFilterLabel(datePeriod, registrationDate);
-  $('updatedDateFilterLabel').textContent = dateFilterLabel(updatedDatePeriod, updatedDate);
+  $('registrationDateFilterLabel').textContent = registrationDateFrom || registrationDateTo
+    ? dateRangeFilterLabel(registrationDateFrom, registrationDateTo)
+    : dateFilterLabel(datePeriod, registrationDate);
+  $('updatedDateFilterLabel').textContent = updatedDateFrom || updatedDateTo
+    ? dateRangeFilterLabel(updatedDateFrom, updatedDateTo)
+    : dateFilterLabel(updatedDatePeriod, updatedDate);
   $('registrationSortLabel').textContent = $('registrationSort').value === 'OLDEST' ? 'Oldest first' : 'Newest first';
-  $('openRegistrationDateFilter').classList.toggle('is-filtered', datePeriod !== 'ALL' || Boolean(registrationDate));
-  $('openUpdatedDateFilter').classList.toggle('is-filtered', updatedDatePeriod !== 'ALL' || Boolean(updatedDate));
+  $('openRegistrationDateFilter').classList.toggle('is-filtered', datePeriod !== 'ALL' || Boolean(registrationDate) || Boolean(registrationDateFrom) || Boolean(registrationDateTo));
+  $('openUpdatedDateFilter').classList.toggle('is-filtered', updatedDatePeriod !== 'ALL' || Boolean(updatedDate) || Boolean(updatedDateFrom) || Boolean(updatedDateTo));
   $('openRegistrationSort').classList.toggle('is-filtered', $('registrationSort').value !== 'NEWEST');
 }
 
@@ -1392,6 +1421,18 @@ function dateFilterLabel(period, exactDate) {
     THIS_MONTH: 'This month',
     THIS_YEAR: 'This year',
   })[period] || 'Any date';
+}
+
+function dateRangeFilterLabel(fromAd, toAd) {
+  try {
+    const fromBs = fromAd ? convertDateValue(fromAd, 'ad') : '';
+    const toBs = toAd ? convertDateValue(toAd, 'ad') : '';
+    if (fromBs && toBs) return `${fromBs} - ${toBs}`;
+    return fromBs ? `From ${fromBs}` : toBs ? `To ${toBs}` : 'Any date';
+  } catch (error) {
+    console.error('Could not display selected date range in Nepali calendar format:', error);
+    return `${fromAd || ''}${fromAd && toAd ? ' - ' : ''}${toAd || ''}` || 'Any date';
+  }
 }
 
 const nepaliCalendarMonths = [
@@ -1522,12 +1563,36 @@ function openDateFilterDialog(filterType) {
   const prefix = isNinRange ? 'ninCheckAll' : 'checkAll';
   const fromInput = $(`${prefix}FromDate`);
   const toInput = $(`${prefix}ToDate`);
+  const isRecordRange = filterType === 'registration' || filterType === 'updated';
   const dateInput = $(isRangeEndpoint
     ? (filterType.endsWith('-from') ? `${prefix}FromDate` : `${prefix}ToDate`)
     : isRegistration ? 'registrationDateFilter' : 'updatedDateFilter');
   const title = isRangeEndpoint
     ? 'Select registration date range (BS)'
-    : isRegistration ? 'Registration date' : 'Update date';
+    : isRecordRange
+      ? (isRegistration ? 'Select registration date range (BS)' : 'Select update date range (BS)')
+      : isRegistration ? 'Registration date' : 'Update date';
+  if (isRecordRange) {
+    const fromInputId = filterType === 'registration' ? 'registrationDateFromFilter' : 'updatedDateFromFilter';
+    const toInputId = filterType === 'registration' ? 'registrationDateToFilter' : 'updatedDateToFilter';
+    const existingFrom = $(fromInputId).value;
+    const existingTo = $(toInputId).value;
+    let existingFromBs = '';
+    let existingToBs = '';
+    try {
+      existingFromBs = existingFrom ? convertDateValue(existingFrom, 'ad') : '';
+      existingToBs = existingTo ? convertDateValue(existingTo, 'ad') : '';
+    } catch {
+      existingFromBs = '';
+      existingToBs = '';
+    }
+    state.dateRangeDraft = {
+      filterType,
+      fromBs: existingFromBs,
+      toBs: existingToBs,
+      step: 'from',
+    };
+  }
   if (isRangeEndpoint) {
     let existingFromBs = '';
     let existingToBs = '';
@@ -1548,13 +1613,13 @@ function openDateFilterDialog(filterType) {
   $('dateFilterDialog').dataset.filterType = filterType;
   $('dateFilterDialogTitle').textContent = title;
   $('dateFilterDateInputs').classList.remove('hidden');
-  if (isRangeEndpoint) {
+  if (isRangeEndpoint || isRecordRange) {
     updateDateRangeBanner();
   } else {
     $('dateFilterBsLabel').textContent = `Choose or type a ${title.toLocaleLowerCase()} (BS); press Enter to apply`;
   }
   try {
-    const initialBs = isRangeEndpoint
+    const initialBs = isRangeEndpoint || isRecordRange
       ? (state.dateRangeDraft.fromBs || state.dateRangeDraft.toBs || '')
       : (dateInput.value ? convertDateValue(dateInput.value, 'ad') : '');
     $('dateFilterBsInput').value = initialBs;
@@ -1579,6 +1644,17 @@ function openDateFilterDialog(filterType) {
     $('dateFilterOptionHeading').textContent = 'First click sets From date · second click sets To date';
     $('dateFilterPeriodOptions').innerHTML = '';
     $('dateFilterPeriodOptions').classList.add('hidden');
+    $('dateFilterDialog').showModal();
+    return;
+  }
+  if (isRecordRange) {
+    $('dateFilterOptionHeading').textContent = 'First click sets From date · second click sets To date';
+    $('dateFilterPeriodOptions').classList.remove('hidden');
+    $('dateFilterPeriodOptions').innerHTML = `
+      <button class="date-filter-period-option" type="button" data-date-period="ALL" aria-pressed="${!$('registrationDateFromFilter').value && !$('registrationDateToFilter').value && !$('updatedDateFromFilter').value && !$('updatedDateToFilter').value}">
+        Any date
+      </button>
+    `;
     $('dateFilterDialog').showModal();
     return;
   }
@@ -1651,8 +1727,12 @@ function applyDateFilterPeriod(period) {
   const isRegistration = $('dateFilterDialog').dataset.filterType === 'registration';
   const periodSelect = $(isRegistration ? 'datePeriodFilter' : 'updatedDatePeriod');
   const dateInput = $(isRegistration ? 'registrationDateFilter' : 'updatedDateFilter');
+  const fromInput = $(isRegistration ? 'registrationDateFromFilter' : 'updatedDateFromFilter');
+  const toInput = $(isRegistration ? 'registrationDateToFilter' : 'updatedDateToFilter');
   periodSelect.value = period;
   dateInput.value = '';
+  fromInput.value = '';
+  toInput.value = '';
   $('dateFilterDialog').close();
   renderRecords();
 }
@@ -1662,8 +1742,12 @@ function applyExactDateFilter(dateValue) {
   const isRegistration = $('dateFilterDialog').dataset.filterType === 'registration';
   const periodSelect = $(isRegistration ? 'datePeriodFilter' : 'updatedDatePeriod');
   const dateInput = $(isRegistration ? 'registrationDateFilter' : 'updatedDateFilter');
+  const fromInput = $(isRegistration ? 'registrationDateFromFilter' : 'updatedDateFromFilter');
+  const toInput = $(isRegistration ? 'registrationDateToFilter' : 'updatedDateToFilter');
   periodSelect.value = 'ALL';
   dateInput.value = dateValue;
+  fromInput.value = '';
+  toInput.value = '';
   $('dateFilterDialog').close();
   renderRecords();
 }
@@ -1679,6 +1763,42 @@ function applyBsDateFilter(dateValue) {
       return;
     }
     const filterType = $('dateFilterDialog').dataset.filterType;
+    if (filterType === 'registration' || filterType === 'updated') {
+      const clickedBs = dateValue.trim();
+      const draft = state.dateRangeDraft || {
+        filterType,
+        fromBs: '',
+        toBs: '',
+        step: 'from',
+      };
+      if (draft.step === 'from') {
+        draft.fromBs = clickedBs;
+        draft.toBs = '';
+        draft.step = 'to';
+        state.dateRangeDraft = draft;
+        $('dateFilterBsInput').value = clickedBs;
+        updateDateRangeBanner();
+        renderNepaliCalendar();
+        return;
+      }
+
+      let fromBs = draft.fromBs || clickedBs;
+      let toBs = clickedBs;
+      if (toBs < fromBs) [fromBs, toBs] = [toBs, fromBs];
+      const fromAd = convertDateValue(fromBs, 'bs');
+      const toAd = convertDateValue(toBs, 'bs');
+      if (!fromAd || !toAd) throw new Error('Enter a valid Nepali date range as YYYY-MM-DD.');
+      const isRegistration = filterType === 'registration';
+      $(isRegistration ? 'datePeriodFilter' : 'updatedDatePeriod').value = 'ALL';
+      $(isRegistration ? 'registrationDateFilter' : 'updatedDateFilter').value = '';
+      $(isRegistration ? 'registrationDateFromFilter' : 'updatedDateFromFilter').value = fromAd;
+      $(isRegistration ? 'registrationDateToFilter' : 'updatedDateToFilter').value = toAd;
+      state.dateRangeDraft = null;
+      updateDateRangeBanner();
+      $('dateFilterDialog').close();
+      renderRecords();
+      return;
+    }
     if (filterType === 'check-all-from' || filterType === 'check-all-to'
       || filterType === 'nin-check-all-from' || filterType === 'nin-check-all-to') {
       const clickedBs = dateValue.trim();
@@ -5679,6 +5799,10 @@ async function initializeApp() {
     $('updatedDatePeriod').value = 'ALL';
     $('registrationDateFilter').value = '';
     $('updatedDateFilter').value = '';
+    $('registrationDateFromFilter').value = '';
+    $('registrationDateToFilter').value = '';
+    $('updatedDateFromFilter').value = '';
+    $('updatedDateToFilter').value = '';
     $('registrationSort').value = 'NEWEST';
     state.selectedStatusFilter = 'NOT DONE';
     state.showAlertRecordsOnly = false;
